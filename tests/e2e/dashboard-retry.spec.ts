@@ -66,12 +66,13 @@ test("dashboard retry recovers without exposing AbortSignal errors", async ({
       });
     if (url.includes("/api/v1/planner/projection/"))
       return fulfill({
+        approved_days: 0,
         expected_fraction_sum: "1",
         firm_office_days: 1,
         flexible_office_days: 0,
         gap_after_maximum: "0",
-        maximum_planned_fraction: "1",
-        minimum_planned_fraction: "1",
+        maximum_covered_days: 1,
+        minimum_covered_days: 1,
         period_name: "July 2026",
         unplanned_eligible_days: 0,
       });

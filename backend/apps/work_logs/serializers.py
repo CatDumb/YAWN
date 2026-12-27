@@ -15,11 +15,30 @@ class PlannerIntentionInputSerializer(serializers.Serializer):
     location = serializers.ChoiceField(choices=WorkIntentionSeries.LocationChoice.choices)
     commitment = serializers.ChoiceField(choices=WorkIntentionSeries.CommitmentChoice.choices)
     note = serializers.CharField(required=False, allow_blank=True, default="", max_length=300)
-    weekdays = serializers.JSONField(required=False, allow_null=True, default=None)
+    weekdays = serializers.ListField(
+        child=serializers.IntegerField(min_value=0, max_value=6),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    replace = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         attrs["end_date"] = attrs.get("end_date", attrs["start_date"])
         return attrs
+
+
+class PlannerIntentionEditSerializer(serializers.Serializer):
+    # A missing version is a conflict (409), not a field error, so it is optional here.
+    version = serializers.IntegerField(required=False, allow_null=True, default=None)
+    scope = serializers.ChoiceField(choices=["one", "future", "series"], default="one")
+    location = serializers.ChoiceField(
+        choices=WorkIntentionSeries.LocationChoice.choices, required=False
+    )
+    commitment = serializers.ChoiceField(
+        choices=WorkIntentionSeries.CommitmentChoice.choices, required=False
+    )
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
 
 
 class TransitionBaselineInputSerializer(serializers.Serializer):

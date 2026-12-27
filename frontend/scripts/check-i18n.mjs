@@ -41,6 +41,7 @@ const phase3Roots = [
   "app/global-error.tsx",
   "features/app-shell",
   "features/auth",
+  "features/planner",
   "features/work-in-office",
 ].map((part) => join(sourceDirectory, part));
 const literalAttributeAllowlist = new Set([

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import { TransitionBaselineCard } from "@/features/work-in-office/transition-baseline-card";
 import { apiFetch } from "@/lib/api";
 import { formatMessage, messagesFor } from "@/lib/i18n";
 import { formatDay, periodStateLabel } from "@/lib/labels";
@@ -222,6 +223,7 @@ export default function SettingsPage() {
             ) : null}
           </div>
         </section>
+        <TransitionBaselineCard />
         <section className="card bg-base-200 shadow-sm">
           <div className="card-body">
             <h2 className="card-title">{copy.companyContext}</h2>

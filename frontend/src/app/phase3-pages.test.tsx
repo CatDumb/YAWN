@@ -300,9 +300,10 @@ function responseFor(url: string) {
     return response({
       period_name: "FY26",
       expected_fraction_sum: "10.00",
-      minimum_planned_fraction: "2.00",
-      maximum_planned_fraction: "3.00",
-      gap_after_maximum: "7.00",
+      approved_days: 1,
+      minimum_covered_days: 3,
+      maximum_covered_days: 4,
+      gap_after_maximum: "6.00",
       firm_office_days: 2,
       flexible_office_days: 1,
       unplanned_eligible_days: 7,
@@ -678,9 +679,10 @@ describe("Phase 3 page contracts", () => {
     expect(
       screen.getByRole("link", { name: /Jul 20.*approved/ }),
     ).toHaveAttribute("href", "/work-in-office/3");
-    expect(
-      screen.getByLabelText(/Jul 29.*Ineligible: Holiday/),
-    ).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(
+      screen.getByRole("button", { name: /Jul 29.*Ineligible: Holiday/ }),
+    );
+    expect(screen.getByText(/Jul 29.*Ineligible: Holiday/)).toBeVisible();
     expect(screen.getAllByText("firm office intention")).toHaveLength(2);
     expect(
       screen.getByRole("heading", { name: "Heatmap legend" }),
@@ -706,6 +708,77 @@ describe("Phase 3 page contracts", () => {
         apiFetch.mock.calls.some(([url]) => String(url).includes("month=")),
       ).toBe(true),
     );
+  });
+
+  it("links future heatmap days to Planner and explains days without an action", async () => {
+    apiFetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith("/api/v1/dashboard/heatmap/")
+          ? response([
+              {
+                date: "2026-07-21",
+                action: null,
+                unavailable_reason: "Closed",
+              },
+              { date: "2026-07-27", action: "plan" },
+              {
+                date: "2026-07-28",
+                action: "edit_plan",
+                intention: "home",
+                commitment: "firm",
+              },
+              {
+                date: "2026-07-31",
+                action: null,
+                intention: "office",
+                commitment: "firm",
+                ineligible_reason: "Public holiday",
+                unavailable_reason: "Public holiday",
+              },
+            ])
+          : responseFor(url),
+      ),
+    );
+    render(<DashboardPage />);
+
+    expect(
+      await screen.findByRole("link", { name: /Jul 27.*Plan this day/ }),
+    ).toHaveAttribute("href", "/planner?date=2026-07-27");
+    expect(
+      screen.getByRole("link", { name: /Jul 28.*firm home.*Edit plan/ }),
+    ).toHaveAttribute("href", "/planner?date=2026-07-28");
+    fireEvent.click(screen.getByRole("button", { name: /Jul 21.*Closed/ }));
+    expect(screen.getByText(/Jul 21, 2026: Closed/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open in Planner" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Jul 31.*public holiday/ }),
+    );
+    expect(
+      screen.getByRole("link", { name: "Open in Planner" }),
+    ).toHaveAttribute("href", "/planner?date=2026-07-31");
+  });
+
+  it("keeps the transition balance form in Settings and out of Dashboard", async () => {
+    apiFetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/api/v1/transition-baseline/"
+          ? response({
+              eligible: true,
+              lock_reason: null,
+              latest_cutoff_month: "2026-06",
+              baseline: null,
+            })
+          : responseFor(url),
+      ),
+    );
+    const heading = { name: "Bring your previous WIO balance" };
+    const dashboard = render(<DashboardPage />);
+    await screen.findAllByText("111.12%");
+    expect(screen.queryByRole("heading", heading)).toBeNull();
+    dashboard.unmount();
+
+    render(<SettingsPage />);
+    expect(await screen.findByRole("heading", heading)).toBeInTheDocument();
   });
 
   it("initializes dashboard month from the company date near Ho Chi Minh midnight", async () => {
@@ -759,13 +832,16 @@ describe("Phase 3 page contracts", () => {
     const coverageSection = coverageHeading.closest("section");
 
     expect(coverageSection).not.toBe(verifiedSection);
-    expect(coverageSection).toHaveTextContent("Firm minimum2.00");
-    expect(coverageSection).toHaveTextContent("Flexible maximum3.00");
+    expect(coverageSection).toHaveTextContent("Firm minimum3");
+    expect(coverageSection).toHaveTextContent("Flexible maximum4");
     expect(coverageSection).toHaveTextContent("Raw expected fraction10.00");
     expect(coverageSection).toHaveTextContent(
       "Private intentions show possible coverage only. They never add verified credit or predict approval.",
     );
-    expect(verifiedSection).not.toHaveTextContent("3.00");
+    expect(coverageSection).toHaveTextContent(
+      "Current plan covers 3–4 of 10.00 expected office days.",
+    );
+    expect(verifiedSection).not.toHaveTextContent("3–4");
   });
 
   it("keeps verified credit visible when dashboard plan coverage fails and retries locally", async () => {
@@ -950,7 +1026,7 @@ describe("Phase 3 page contracts", () => {
 
     expect(await screen.findByText("Plan coverage")).toBeInTheDocument();
     expect(
-      await screen.findByText("2.00 across 2 office day(s)"),
+      await screen.findByText("1 approved + 2 firm office day(s)"),
     ).toBeInTheDocument();
     expect(await screen.findByText("Firm Office")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));

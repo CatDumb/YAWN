@@ -8,14 +8,8 @@ from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.work_logs.models import (
-    ApprovedLeave,
-    CompanyHoliday,
-    FiscalPeriod,
-    RemoteWorkException,
-    WorkInOfficeRecord,
-    WorkIntentionOccurrence,
-)
+from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord, WorkIntentionOccurrence
+from apps.work_logs.planner import active_period, eligibility_reason_map
 from apps.work_logs.ratio import ratio_ledger
 from apps.work_logs.reports import report_for
 from apps.work_logs.services import company_today, eligibility_reason
@@ -24,64 +18,32 @@ from apps.work_logs.views import membership_for
 logger = logging.getLogger("wio.dashboard")
 
 
-def eligibility_reason_map(employee, dates):
-    if not dates:
-        return {}
-    start = min(dates)
-    end = max(dates)
-    reasons = {}
-    weekday_dates = {current for current in dates if current.weekday() < 5}
-    for current in dates:
-        if current.weekday() >= 5:
-            reasons[current] = ["Weekend"]
-
-    holidays = set(
-        CompanyHoliday.objects.filter(
-            company=employee.company,
-            date__range=(start, end),
-        ).values_list("date", flat=True)
-    )
-    for current in weekday_dates & holidays:
-        reasons[current] = ["Public holiday"]
-
-    def overlapping_dates(model):
-        rows = model.objects.filter(employee=employee, effective_from__lte=end).filter(
-            effective_to__isnull=True
-        ) | model.objects.filter(
-            employee=employee,
-            effective_from__lte=end,
-            effective_to__gte=start,
-        )
-        affected = set()
-        for row in rows:
-            current = max(row.effective_from, start)
-            row_end = min(row.effective_to or end, end)
-            while current <= row_end:
-                affected.add(current)
-                current += timedelta(days=1)
-        return affected
-
-    leave_dates = overlapping_dates(ApprovedLeave)
-    remote_dates = overlapping_dates(RemoteWorkException)
-    for current in weekday_dates - holidays:
-        day_reasons = []
-        if current in leave_dates:
-            day_reasons.append("Approved leave")
-        if current in remote_dates:
-            day_reasons.append("Approved remote-work exception")
-        if day_reasons:
-            reasons[current] = day_reasons
-    return {current: "; ".join(day_reasons) for current, day_reasons in reasons.items()}
-
-
-def unavailable_reason_from_eligibility(eligibility, current, today):
-    if eligibility:
-        return eligibility
+def heatmap_action(current, *, today, plan_end, record, intention, ineligible_reason):
+    """Return the cell action and, when there is none, the reason to show instead."""
+    if record:
+        return "open", None
+    if ineligible_reason:
+        return None, ineligible_reason
     if current < today - timedelta(days=1):
-        return "This work date is closed. Ask HR/admin for an audited override."
-    if current > today:
-        return "Future dates belong in Planner."
-    return None
+        return None, "This work date is closed. Ask HR/admin for an audited override."
+    if current <= today:
+        return "create", None
+    if intention:
+        return "edit_plan", None
+    if plan_end and current <= plan_end:
+        return "plan", None
+    return None, "This date is outside the active fiscal period."
+
+
+def month_dates(request, today):
+    """Return every date in the requested month, or None when it is not a real month."""
+    try:
+        year = int(request.query_params.get("year", today.year))
+        month = int(request.query_params.get("month", today.month))
+        _, days_in_month = monthrange(year, month)
+        return [date(year, month, day) for day in range(1, days_in_month + 1)]
+    except (ValueError, OverflowError):
+        return None
 
 
 class DashboardTodayView(APIView):
@@ -197,16 +159,11 @@ class DashboardActivityView(APIView):
     def get(self, request):
         employee = membership_for(request.user)
         today = company_today(employee.company)
-        try:
-            year = int(request.query_params.get("year", today.year))
-            month = int(request.query_params.get("month", today.month))
-            _, days_in_month = monthrange(year, month)
-        except ValueError:
+        dates = month_dates(request, today)
+        if dates is None:
             return Response({"detail": "year and month must be valid numbers."}, status=400)
-        month_start = date(year, month, 1)
-        month_end = date(year, month, days_in_month)
         records = WorkInOfficeRecord.objects.filter(
-            employee=employee, work_date__range=(month_start, month_end)
+            employee=employee, work_date__range=(dates[0], dates[-1])
         ).order_by("-work_date")[:5]
         intentions = WorkIntentionOccurrence.objects.filter(
             employee=employee, date__gte=today
@@ -235,13 +192,9 @@ class DashboardHeatmapView(APIView):
     def get(self, request):
         employee = membership_for(request.user)
         today = company_today(employee.company)
-        try:
-            year = int(request.query_params.get("year", today.year))
-            month = int(request.query_params.get("month", today.month))
-            _, days_in_month = monthrange(year, month)
-        except ValueError:
+        dates = month_dates(request, today)
+        if dates is None:
             return Response({"detail": "year and month must be valid numbers."}, status=400)
-        dates = [date(year, month, day) for day in range(1, days_in_month + 1)]
         records = {
             item.work_date: item
             for item in WorkInOfficeRecord.objects.filter(employee=employee, work_date__in=dates)
@@ -251,6 +204,21 @@ class DashboardHeatmapView(APIView):
             for item in WorkIntentionOccurrence.objects.filter(employee=employee, date__in=dates)
         }
         ineligible = eligibility_reason_map(employee, dates)
+        try:
+            plan_end = active_period(employee).end_date
+        except ValidationError:
+            plan_end = None
+        actions = {
+            current: heatmap_action(
+                current,
+                today=today,
+                plan_end=plan_end,
+                record=records.get(current),
+                intention=intentions.get(current),
+                ineligible_reason=ineligible.get(current),
+            )
+            for current in dates
+        }
         return Response(
             [
                 {
@@ -260,18 +228,8 @@ class DashboardHeatmapView(APIView):
                     "intention": intentions[current].location if current in intentions else None,
                     "commitment": intentions[current].commitment if current in intentions else None,
                     "ineligible_reason": ineligible.get(current),
-                    "unavailable_reason": unavailable_reason_from_eligibility(
-                        ineligible.get(current), current, today
-                    ),
-                    "action": (
-                        "open"
-                        if current in records
-                        else "create"
-                        if current >= today - timedelta(days=1)
-                        and current <= today
-                        and current not in ineligible
-                        else None
-                    ),
+                    "unavailable_reason": actions[current][1],
+                    "action": actions[current][0],
                 }
                 for current in dates
             ]
