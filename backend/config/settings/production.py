@@ -13,6 +13,14 @@ if SECRET_KEY.startswith("django-insecure-"):  # noqa: F405
 if not env("DJANGO_ALLOWED_HOSTS", default=""):  # noqa: F405
     raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must be set in production.")
 
+
+def _validate_private_storage():
+    if not WIO_PRIVATE_S3_BUCKET:  # noqa: F405
+        raise ImproperlyConfigured("WIO_PRIVATE_S3_BUCKET must be set in production.")
+
+
+_validate_private_storage()
+
 EMAIL_BACKEND = env("DJANGO_EMAIL_BACKEND", default="")  # noqa: F405
 EMAIL_HOST = env("DJANGO_EMAIL_HOST", default="").strip()  # noqa: F405
 _email_port = env("DJANGO_EMAIL_PORT", default="").strip()  # noqa: F405

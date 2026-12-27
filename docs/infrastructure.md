@@ -33,7 +33,11 @@ Configure backend deployment secrets with Gmail SMTP values from YAWN's dedicate
 - `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD`, and matching `DJANGO_DEFAULT_FROM_EMAIL`
 - HTTPS frontend homepage `WIO_APP_URL`, for example `https://app.example.com`
 
-Production fails startup if SMTP host, port, credentials, TLS, sender, or `WIO_APP_URL` is absent
+- Private S3-compatible bucket for evidence and floor plans: `WIO_PRIVATE_S3_BUCKET`, plus
+  `WIO_PRIVATE_S3_ENDPOINT_URL`, `WIO_PRIVATE_S3_REGION`, `WIO_PRIVATE_S3_ACCESS_KEY_ID` and
+  `WIO_PRIVATE_S3_SECRET_ACCESS_KEY` as the provider needs. Block all public access on the bucket.
+
+Production fails startup if `WIO_PRIVATE_S3_BUCKET` is absent. It also fails if SMTP host, port, credentials, TLS, sender, or `WIO_APP_URL` is absent
 or invalid. Compose reads root ignored `.env`, using console mail unless its SMTP values replace the
 defaults in `.env.example`; `backend/.env` affects only direct Django processes. Recreate `backend`
 and `cleanup` after changing Compose mail values. Deploy the Compose stack with production settings

@@ -99,6 +99,30 @@ STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
+# Evidence and floor plans. Never add a URL route here: views check access and stream files.
+WIO_PRIVATE_S3_BUCKET = env("WIO_PRIVATE_S3_BUCKET", default="")
+if WIO_PRIVATE_S3_BUCKET:
+    STORAGES["private"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": WIO_PRIVATE_S3_BUCKET,
+            "endpoint_url": env("WIO_PRIVATE_S3_ENDPOINT_URL", default="") or None,
+            "region_name": env("WIO_PRIVATE_S3_REGION", default="") or None,
+            "access_key": env("WIO_PRIVATE_S3_ACCESS_KEY_ID", default="") or None,
+            "secret_key": env("WIO_PRIVATE_S3_SECRET_ACCESS_KEY", default="") or None,
+            "default_acl": None,
+            "querystring_auth": True,
+            "file_overwrite": False,
+        },
+    }
+else:
+    STORAGES["private"] = {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {
+            "location": env("WIO_PRIVATE_MEDIA_ROOT", default=str(BASE_DIR / "private-media")),
+            "base_url": None,
+        },
+    }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
@@ -192,6 +216,9 @@ if SENTRY_DSN:
         dsn=SENTRY_DSN,
         integrations=[DjangoIntegration()],
         send_default_pii=False,
+        # Bodies and frame variables can carry OTP codes and notes.
+        max_request_body_size="never",
+        include_local_variables=False,
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
         environment=env("SENTRY_ENVIRONMENT", default="development"),
         release=env("DEPLOYMENT_VERSION", default=None),

@@ -11,6 +11,7 @@ DATABASES = {
         "NAME": E2E_ARTIFACT_DIR / "db.sqlite3",
     }
 }
+STORAGES["private"]["OPTIONS"]["location"] = str(E2E_ARTIFACT_DIR / "private-media")  # noqa: F405
 EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
 EMAIL_FILE_PATH = E2E_ARTIFACT_DIR / "mail"
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]

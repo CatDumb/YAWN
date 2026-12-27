@@ -29,6 +29,10 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
 | 2026-12-28 | Upgraded Sentry 10 to 11 with every `dataCollection` category off (`frontend/src/lib/sentry-privacy.ts`). | Sentry 11 collects bodies, cookies and user data by default; bodies carry OTP codes. |
 | 2026-12-28 | Set `agentRules: false` and `experimental.agentUpgrade: false` in `next.config.ts`. | `next dev` otherwise writes its own agent instructions into the repository. |
 | 2026-12-28 | Added `E2E_BACKEND_PORT` for the browser tests. | Windows can reserve port 8100 while Docker Desktop runs. |
+| 2026-12-28 | Evidence and floor plans use a `private` storage alias: local folder in development, S3 in production. Production now refuses to start without `WIO_PRIVATE_S3_BUCKET`. | Container disks are not durable, and `ROADMAP.md` requires object storage. |
+| 2026-12-28 | Private images are streamed by an access-checked Django view, not by signed URLs as in `TECHSTACK.md`. | A signed URL can be forwarded, and views could not be audited per person. |
+| 2026-12-28 | Backend Sentry no longer sends request bodies or local variables. | They can carry OTP codes and notes. |
+| 2026-12-28 | Kept `ROADMAP.md` phase numbers although `phase_3_docs/overall.md` swaps Phases 5 and 6. | Both orders end at the same MVP. |
 
 ## Hand-test list for the owner
 

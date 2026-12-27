@@ -438,8 +438,10 @@ def _load_valid_production_settings(monkeypatch):
         monkeypatch.setenv(name, value)
 
     base = import_module("config.settings.base")
+    monkeypatch.setattr(base, "WIO_PRIVATE_S3_BUCKET", "private-bucket")
     monkeypatch.setattr(base, "SECRET_KEY", required_settings["DJANGO_SECRET_KEY"])
     production = import_module("config.settings.production")
+    monkeypatch.setattr(production, "WIO_PRIVATE_S3_BUCKET", "private-bucket")
     monkeypatch.setattr(production, "EMAIL_BACKEND", required_settings["DJANGO_EMAIL_BACKEND"])
     monkeypatch.setattr(production, "EMAIL_HOST", required_settings["DJANGO_EMAIL_HOST"])
     monkeypatch.setattr(production, "EMAIL_PORT", int(required_settings["DJANGO_EMAIL_PORT"]))
@@ -467,6 +469,15 @@ def test_production_requires_valid_smtp_and_https_app_url(monkeypatch):
         monkeypatch.setattr(production, "WIO_APP_URL", invalid_url)
         with pytest.raises(Exception, match="HTTPS frontend homepage"):
             production._validate_production_email_and_app_url()
+
+
+def test_production_requires_private_bucket(monkeypatch):
+    production = _load_valid_production_settings(monkeypatch)
+    production._validate_private_storage()
+    monkeypatch.setattr(production, "WIO_PRIVATE_S3_BUCKET", "")
+
+    with pytest.raises(Exception, match="WIO_PRIVATE_S3_BUCKET"):
+        production._validate_private_storage()
 
 
 @pytest.mark.parametrize("timeout", [0, 31])
