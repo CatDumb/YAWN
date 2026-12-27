@@ -82,7 +82,7 @@ services:
       - sh
       - -c
       - >-
-        while true; do if ! (python manage.py purge_expired_otps --hours 24 && python manage.py clearsessions); then echo "Cleanup failed; retrying in 24 hours." >&2; fi; sleep 86400; done
+        while true; do if ! (python manage.py purge_expired_otps --hours 24 && python manage.py clearsessions && python manage.py purge_orphan_floor_plans); then echo "Cleanup failed; retrying in 24 hours." >&2; fi; sleep 86400; done
     depends_on:
       db:
         condition: service_healthy
