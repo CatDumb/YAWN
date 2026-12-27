@@ -24,7 +24,7 @@ def _step_current(period: FiscalPeriod, checkpoint: FiscalFinalizationStep) -> b
 
 
 @transaction.atomic
-def run_finalization(period_id: int):
+def run_finalization(period_id: int, *, automatic=False):
     company_id = FiscalPeriod.objects.values_list("company_id", flat=True).get(pk=period_id)
     Company.objects.select_for_update().get(pk=company_id)
     period = FiscalPeriod.objects.select_for_update().get(pk=period_id)
@@ -32,6 +32,8 @@ def run_finalization(period_id: int):
         raise RuntimeError("Fiscal period changed while acquiring its company lock.")
     if period.state == FiscalPeriod.State.FINAL:
         return period
+    if automatic and period.reopened_at is not None:
+        return period  # Reopened while the job waited for the lock: only a person closes it.
     if timezone.now() < period.reconciliation_cutoff:
         raise ValidationError("Fiscal period cutoff has not passed.")
     steps = (
