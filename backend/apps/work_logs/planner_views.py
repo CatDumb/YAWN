@@ -10,9 +10,20 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.work_logs.models import WorkIntentionOccurrence, WorkIntentionSeries
-from apps.work_logs.planner import edit_intention, preview, projection, save_intentions
-from apps.work_logs.serializers import PlannerIntentionInputSerializer
-from apps.work_logs.services import company_today, eligibility_reason
+from apps.work_logs.planner import (
+    delete_empty_series,
+    edit_intention,
+    eligibility_reason_map,
+    lock_planner,
+    preview,
+    projection,
+    save_intentions,
+)
+from apps.work_logs.serializers import (
+    PlannerIntentionEditSerializer,
+    PlannerIntentionInputSerializer,
+)
+from apps.work_logs.services import company_today
 from apps.work_logs.views import membership_for
 
 logger = logging.getLogger("wio.planner")
@@ -29,6 +40,7 @@ def parse_payload(data):
         "commitment": values["commitment"],
         "note": values["note"],
         "weekdays": values["weekdays"],
+        "replace": values["replace"],
     }
 
 
@@ -53,8 +65,8 @@ class PlannerPreviewView(APIView):
             )
         except SerializerValidationError as error:
             return Response(error.detail, status=status.HTTP_400_BAD_REQUEST)
-        except (KeyError, ValueError, ValidationError) as error:
-            return Response({"detail": str(error)}, status=400)
+        except ValidationError as error:
+            return Response({"detail": error.messages[0]}, status=400)
         return Response([{**item, "date": item["date"].isoformat()} for item in items])
 
 
@@ -83,7 +95,8 @@ class PlannerIntentionsView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         employee = membership_for(request.user)
-        records = WorkIntentionOccurrence.objects.filter(employee=employee).order_by("date")
+        records = list(WorkIntentionOccurrence.objects.filter(employee=employee).order_by("date"))
+        excluded = eligibility_reason_map(employee, [item.date for item in records])
         return Response(
             [
                 {
@@ -92,7 +105,7 @@ class PlannerIntentionsView(APIView):
                     "location": item.location,
                     "commitment": item.commitment,
                     "note": item.note,
-                    "excluded_reason": eligibility_reason(employee, item.date) or "",
+                    "excluded_reason": excluded.get(item.date, ""),
                     "series_id": item.series_id,
                     "version": item.version,
                 }
@@ -106,13 +119,12 @@ class PlannerIntentionsView(APIView):
             values = parse_payload(request.data)
             records = save_intentions(
                 employee=membership_for(request.user),
-                replace=bool(request.data.get("replace", False)),
                 **values,
             )
         except SerializerValidationError as error:
             return Response(error.detail, status=status.HTTP_400_BAD_REQUEST)
-        except (KeyError, ValueError, ValidationError) as error:
-            return Response({"detail": str(error)}, status=400)
+        except ValidationError as error:
+            return Response({"detail": error.messages[0]}, status=400)
         except Exception as error:
             return safe_failure_response(
                 "Planner save is temporarily unavailable. Try again later.",
@@ -125,15 +137,13 @@ class PlannerIntentionsView(APIView):
 class PlannerIntentionDetailView(APIView):
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def patch(self, request, pk):
+        serializer = PlannerIntentionEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
             record = edit_intention(
                 employee=membership_for(request.user),
                 record_id=pk,
-                version=request.data.get("version"),
-                scope=request.data.get("scope", "one"),
-                location=request.data.get("location"),
-                commitment=request.data.get("commitment"),
-                note=request.data.get("note"),
+                **serializer.validated_data,
             )
         except RuntimeError:
             return Response(
@@ -148,6 +158,7 @@ class PlannerIntentionDetailView(APIView):
     @extend_schema(responses={204: None})
     def delete(self, request, pk):
         employee = membership_for(request.user)
+        lock_planner(employee)
         record = (
             WorkIntentionOccurrence.objects.select_for_update()
             .filter(employee=employee, pk=pk)
@@ -182,12 +193,11 @@ class PlannerIntentionDetailView(APIView):
                 series = WorkIntentionSeries.objects.select_for_update().get(pk=record.series_id)
                 today = company_today(employee.company)
                 series.occurrences.filter(date__gte=today).delete()
-                if series.starts_on >= today:
-                    series.delete()
-                else:
+                if not delete_empty_series(WorkIntentionSeries.objects.filter(pk=series.pk)):
                     series.ends_on = today - timedelta(days=1)
                     series.version += 1
                     series.save(update_fields=["ends_on", "version"])
             return Response(status=status.HTTP_204_NO_CONTENT)
         record.delete()
+        delete_empty_series(WorkIntentionSeries.objects.filter(pk=record.series_id))
         return Response(status=status.HTTP_204_NO_CONTENT)

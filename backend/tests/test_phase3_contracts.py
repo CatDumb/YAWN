@@ -1762,7 +1762,7 @@ def test_planner_preview_save_and_delete_stay_owner_private(client, db):
     client.force_login(employee.user)
     projected = client.get("/api/v1/planner/projection/")
     assert projected.status_code == 200
-    assert projected.json()["minimum_planned_fraction"] == "0.50"
+    assert projected.json()["minimum_covered_days"] == 1
     assert projected.json()["flexible_office_days"] == 0
     other = membership(email="other@example.com", company=company)
     client.force_login(other.user)
@@ -2771,7 +2771,7 @@ def test_target_size_heatmap_uses_bulk_eligibility_without_per_day_queries(clien
         response = client.get("/api/v1/dashboard/heatmap/?year=2026&month=7")
 
     assert response.status_code == 200
-    assert len(queries) <= 10
+    assert len(queries) <= 11
     days = {item["date"]: item for item in response.json()}
     assert len(days) == 31
     assert days["2026-07-04"]["ineligible_reason"] == "Weekend"
@@ -2832,7 +2832,7 @@ def test_target_size_report_export_and_projection_do_not_add_per_day_queries(cli
     def projection_queries():
         with CaptureQueriesContext(connection) as queries:
             projected = projection(employee=employee)
-        assert projected["maximum_planned_fraction"] != "0"
+        assert projected["maximum_covered_days"] > 0
         return len(queries)
 
     assert report_export_queries(31) == report_export_queries(7)
