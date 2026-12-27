@@ -22,6 +22,7 @@ from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, 
 from apps.audit.models import AuditEvent
 from apps.work_logs.approvals import approve_record, assign_pending_record, reject_scoped_record
 from apps.work_logs.finalization import run_finalization
+from apps.work_logs.lifecycle import synchronize_current_base_locations
 from apps.work_logs.models import (
     BaseLocation,
     CompanyHoliday,
@@ -180,6 +181,43 @@ def test_admin_deletes_only_upcoming_periods(world, client):
     assert list(FiscalPeriod.objects.all()) == [world.period]
 
 
+def test_admin_cannot_move_a_started_period_into_the_future(world, client):
+    client.force_login(world.hr.user)
+    client.post(
+        reverse("admin:work_logs_fiscalperiod_change", args=[world.period.pk]),
+        period_form(world.period, start_date=day(1)),
+    )
+    world.period.refresh_from_db()
+    assert world.period.start_date == day(-31)
+    assert world.period.state == FiscalPeriod.State.ACTIVE
+
+
+def test_ending_a_rule_without_a_successor_warns_but_saves(world, client):
+    rule = ProjectStatusRule.objects.get(assignment_status="benched")
+    client.force_login(world.hr.user)
+    url = reverse("admin:work_logs_projectstatusrule_change", args=[rule.pk])
+    body = {
+        "company": world.company.pk,
+        "assignment_status": "benched",
+        "expected_fraction": "0.60",
+        "effective_from": rule.effective_from,
+        "effective_to": day(5),
+    }
+    warning = f"No Benched rule covers {day(6)}"
+
+    assert warning in client.post(url, body, follow=True).content.decode()
+    rule.refresh_from_db()
+    assert rule.effective_to == day(5)
+
+    ProjectStatusRule.objects.create(
+        company=world.company,
+        assignment_status="benched",
+        effective_from=day(6),
+        expected_fraction=Decimal("0.50"),
+    )
+    assert warning not in client.post(url, body, follow=True).content.decode()
+
+
 def test_admin_save_applies_the_date_derived_period_state(world, client):
     world.period.delete()
     client.force_login(world.hr.user)
@@ -278,6 +316,28 @@ def test_expired_claim_can_be_restored_and_approved_after_reopen(world, client):
     assert report["approved_days"] == Decimal("1")
 
 
+def test_bulk_reversal_reports_a_record_that_changed(world, client, monkeypatch):
+    record = claim(world, day(0), State.APPROVED, approval_method="manager_approved")
+
+    def stale(**kwargs):
+        raise RuntimeError("stale")
+
+    monkeypatch.setattr("apps.work_logs.admin.reverse_approved_record", stale)
+    client.force_login(world.hr.user)
+    response = client.post(
+        reverse("admin:work_logs_workinofficerecord_changelist"),
+        {
+            "action": "reverse_approved_records",
+            "_selected_action": record.pk,
+            "apply": "1",
+            "audit_reason": "Check",
+        },
+        follow=True,
+    )
+    assert response.status_code == 200
+    assert "record changed." in response.content.decode()
+
+
 def test_expired_claim_without_a_reopened_period_stays_closed(world):
     record = claim(world, past_weekday(5), State.EXPIRED_PENDING)
     with pytest.raises(ValidationError, match="reopened fiscal period"):
@@ -316,42 +376,135 @@ def test_rejection_deadline_is_still_capped_before_the_cutoff(world):
 # Scheduled fiscal jobs
 
 
-def test_fiscal_jobs_advance_notify_and_finalize_once(world, mailoutbox):
+def pass_time(monkeypatch, **delta):
+    later = timezone.now() + timedelta(**delta)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+
+
+def plan(employee, work_date):
+    return WorkIntentionOccurrence.objects.create(
+        employee=employee,
+        date=work_date,
+        location="office",
+        commitment="firm",
+        note="PRIVATE_SENTINEL",
+    )
+
+
+def test_fiscal_jobs_advance_notify_and_finalize_once(world, mailoutbox, monkeypatch):
     world.period.state = FiscalPeriod.State.UPCOMING
     world.period.save()
-    closed = closed_period(world)
-    ending = FiscalPeriod.objects.create(
-        company=world.company,
-        name="Ending",
-        start_date=day(-90),
-        end_date=day(-61),
+    closing = closed_period(
+        world,
         reconciliation_cutoff=timezone.now() + timedelta(days=3),
+        state=FiscalPeriod.State.UPCOMING,
     )
     pending = claim(world, past_weekday(40))
-    for work_date in (past_weekday(40), past_weekday(65)):
-        WorkIntentionOccurrence.objects.create(
-            employee=world.employee,
-            date=work_date,
-            location="office",
-            commitment="firm",
-            note="PRIVATE_SENTINEL",
-        )
+    plan(world.employee, past_weekday(40))
 
     for _ in range(2):
         call_command("run_fiscal_jobs")
-
-    for period in (world.period, closed, ending, pending):
-        period.refresh_from_db()
+    world.period.refresh_from_db()
+    closing.refresh_from_db()
     assert world.period.state == FiscalPeriod.State.ACTIVE
-    assert closed.state == FiscalPeriod.State.FINAL
-    assert ending.state == FiscalPeriod.State.RECONCILIATION
+    assert closing.state == FiscalPeriod.State.RECONCILIATION
+    assert WorkIntentionOccurrence.objects.exists()
+
+    pass_time(monkeypatch, days=4)
+    for _ in range(2):
+        call_command("run_fiscal_jobs")
+    closing.refresh_from_db()
+    pending.refresh_from_db()
+    assert closing.state == FiscalPeriod.State.FINAL
     assert pending.review_state == State.EXPIRED_PENDING
-    assert WorkIntentionOccurrence.objects.get().date == past_weekday(65)
+    assert not WorkIntentionOccurrence.objects.exists()
     assert [message.to for message in mailoutbox] == [["employee@example.com"]]
-    assert "Ending" in mailoutbox[0].body
+    assert "Closed" in mailoutbox[0].body
     assert "PRIVATE_SENTINEL" not in mailoutbox[0].body
     assert AuditEvent.objects.filter(event_type="work_logs.period_finalized").count() == 1
-    assert AuditEvent.objects.filter(event_type="work_logs.planner_purge_notified").count() == 1
+
+
+def test_first_run_leaves_periods_already_past_their_cutoff_to_a_person(world, capsys):
+    old = closed_period(world)
+    pending = claim(world, past_weekday(40))
+    plan(world.employee, past_weekday(40))
+
+    call_command("run_fiscal_jobs")
+
+    old.refresh_from_db()
+    pending.refresh_from_db()
+    assert old.state == FiscalPeriod.State.RECONCILIATION
+    assert pending.review_state == State.PENDING
+    assert WorkIntentionOccurrence.objects.exists()
+    assert f"finalize_fiscal_period {old.pk}" in capsys.readouterr().err
+
+
+def test_automatic_finalization_rechecks_a_reopen_under_its_lock(world):
+    period = closed_period(world, reopened_at=timezone.now())
+    run_finalization(period.pk, automatic=True)
+    period.refresh_from_db()
+    assert period.state == FiscalPeriod.State.RECONCILIATION
+
+
+def test_purge_notice_continues_after_a_bad_address_and_mails_once(world, monkeypatch, caplog):
+    closed_period(world, reconciliation_cutoff=timezone.now() + timedelta(days=3))
+    for person in (world.employee, world.manager, world.hr):
+        plan(person, past_weekday(40))
+    sent = []
+
+    def send(**message):
+        if message["recipient_list"] == ["manager@example.com"]:
+            raise OSError("550 manager@example.com")
+        sent.extend(message["recipient_list"])
+
+    monkeypatch.setattr("apps.work_logs.planner.send_mail", send)
+    for _ in range(2):
+        with pytest.raises(CommandError, match="PlannerPurgeNotificationDeliveryError"):
+            call_command("run_fiscal_jobs")
+    assert sent == ["employee@example.com", "hr@example.com"]
+    assert "manager@example.com" not in caplog.text
+
+
+def test_one_company_cannot_block_the_fiscal_jobs_of_another(world):
+    broken = Company.objects.create(name="Broken", slug="broken")
+    FiscalPeriod.objects.create(company=broken, name="B", start_date=day(-1), end_date=day(5))
+    FiscalPeriod.objects.filter(pk=world.period.pk).update(state=FiscalPeriod.State.UPCOMING)
+
+    with pytest.raises(CommandError, match=f"advance periods of company {broken.pk}: Incomplete"):
+        call_command("run_fiscal_jobs")
+
+    world.period.refresh_from_db()
+    assert world.period.state == FiscalPeriod.State.ACTIVE
+
+
+def test_uncomputable_inactive_member_does_not_block_finalization(located):
+    period = closed_period(located)
+    left = member(located.company, "left")
+    left.is_active = False
+    left.save()
+    for person in (located.employee, located.manager, located.hr):
+        EmployeeProjectAssignment.objects.create(
+            employee=person,
+            project=located.project,
+            effective_from=day(-60),
+            effective_to=day(-32),
+        )
+    ProjectStatusRule.objects.filter(assignment_status="benched").delete()
+
+    run_finalization(period.pk)
+
+    step = period.finalization_steps.get(key="freeze_ledgers")
+    assert step.metadata == {
+        "revisions_created": 3,
+        "skipped_inactive_membership_ids": [left.pk],
+    }
+
+
+def test_uncomputable_active_member_still_blocks_finalization(world):
+    period = closed_period(world)
+    ProjectStatusRule.objects.filter(assignment_status="benched").delete()
+    with pytest.raises(ValidationError, match="No effective policy rule covers benched"):
+        run_finalization(period.pk)
 
 
 def test_fiscal_jobs_never_finalize_a_reopened_period(world):
@@ -367,7 +520,9 @@ def test_fiscal_jobs_never_finalize_a_reopened_period(world):
 
 
 def test_fiscal_jobs_continue_after_a_failure_without_private_output(world, monkeypatch):
-    closed = closed_period(world)
+    closed = closed_period(world, reconciliation_cutoff=timezone.now() + timedelta(days=3))
+    call_command("run_fiscal_jobs")
+    pass_time(monkeypatch, days=4)
 
     def fail(*args, **kwargs):
         raise RuntimeError("PRIVATE_SENTINEL")
@@ -378,7 +533,8 @@ def test_fiscal_jobs_continue_after_a_failure_without_private_output(world, monk
     with pytest.raises(CommandError) as error:
         call_command("run_fiscal_jobs")
 
-    assert str(error.value) == "Fiscal jobs failed: advance periods: RuntimeError"
+    label = f"advance periods of company {world.company.pk}"
+    assert str(error.value) == f"Fiscal jobs failed: {label}: RuntimeError"
     closed.refresh_from_db()
     assert closed.state == FiscalPeriod.State.FINAL
 
@@ -419,26 +575,70 @@ def located(world):
         (ProjectBaseLocationAssignment, "project"),
     ],
 )
-def test_first_and_later_moves_keep_past_ratios(located, model, owner):
+def test_moving_today_keeps_past_ratios(located, model, owner):
     before = expected_days(located)
-    owner_value = {owner: getattr(located, owner)}
 
-    move = model.objects.create(**owner_value, base_location=located.there, effective_from=day(0))
+    model.objects.create(
+        **{owner: getattr(located, owner)}, base_location=located.there, effective_from=day(0)
+    )
 
     assert expected_days(located) == before
-    pinned = model.objects.get(effective_to=day(-1))
-    assert pinned.base_location == located.here
+    assert model.objects.get(effective_to=day(-1)).base_location == located.here
 
-    # Days between a closed version and its successor keep the location they already showed.
-    move.effective_to = day(2)
-    move.save()
-    successor = model.objects.create(
-        **owner_value, base_location=located.here, effective_from=day(10)
+
+@pytest.mark.parametrize(
+    ("model", "owner"),
+    [
+        (EmployeeBaseLocationAssignment, "employee"),
+        (ProjectBaseLocationAssignment, "project"),
+    ],
+)
+def test_future_move_taking_effect_keeps_uncovered_days(located, model, owner):
+    owner_value = {owner: getattr(located, owner)}
+    # bulk_create stands for rows saved before undated days were protected.
+    model.objects.bulk_create(
+        [
+            model(
+                **owner_value,
+                base_location=located.here,
+                effective_from=day(-10),
+                effective_to=day(2),
+            ),
+            model(**owner_value, base_location=located.there, effective_from=day(10)),
+        ]
     )
-    assert model.objects.get(effective_from=day(3)).base_location == located.there
-    successor.effective_from = day(12)
-    successor.save()
-    assert model.objects.get(effective_from=day(10)).effective_to == day(11)
+    before = expected_days(located, -20, 9)
+
+    at = timezone.now() + timedelta(days=10)
+    assert synchronize_current_base_locations(at=at) == 1
+    assert synchronize_current_base_locations(at=at) == 0
+
+    getattr(located, owner).refresh_from_db()
+    assert getattr(located, owner).base_location == located.there
+    assert expected_days(located, -20, 9) == before
+
+
+def test_first_location_of_a_person_keeps_past_ratios(located, client):
+    located.employee.base_location = None
+    located.employee.save()
+    before = expected_days(located)
+
+    EmployeeBaseLocationAssignment.objects.create(
+        employee=located.employee, base_location=located.here, effective_from=day(0)
+    )
+
+    assert expected_days(located) == before
+    pinned = EmployeeBaseLocationAssignment.objects.get(base_location=None)
+    assert str(pinned).endswith("no base location")
+    client.force_login(located.employee.user)
+    assert client.get("/api/v1/profile/").json()["base_location"] == "here"
+
+    client.force_login(located.hr.user)
+    refused = client.post(
+        reverse("admin:work_logs_employeebaselocationassignment_add"),
+        {"employee": located.manager.pk, "base_location": "", "effective_from": day(0)},
+    )
+    assert "base_location" in refused.context["adminform"].form.errors
 
 
 def test_admin_cannot_edit_current_locations_in_place(located, client):
@@ -690,6 +890,26 @@ def test_started_manager_assignment_survives_an_admin_delete(world, client):
     assert "Started manager assignments cannot be deleted." in response.content.decode()
     assert ManagerAssignment.objects.filter(pk=assignment.pk).exists()
     assert not AuditEvent.objects.filter(event_type="accounts.admin_deleted").exists()
+
+
+def test_assignment_of_a_demoted_manager_can_be_ended(world, client):
+    assignment = ManagerAssignment.objects.create(
+        manager=world.manager, employee=world.employee, effective_from=day(-5)
+    )
+    world.manager.role = Role.EMPLOYEE
+    world.manager.save()
+    client.force_login(world.hr.user)
+    response = client.post(
+        reverse("admin:accounts_managerassignment_change", args=[assignment.pk]),
+        {"effective_to": day(0)},
+    )
+    assert response.status_code == 302
+    assignment.refresh_from_db()
+    assert assignment.effective_to == day(0)
+    with pytest.raises(ValidationError, match="must have manager role"):
+        ManagerAssignment.objects.create(
+            manager=world.manager, employee=world.employee, effective_from=day(1)
+        )
 
 
 def test_superuser_membership_edit_is_audited(world, client):
