@@ -10,11 +10,15 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
   requirements in `phase_3_docs/`.
 - Sub-agents build, review, and maintain the knowledge base. The lead agent decides open questions
   and records them here.
+- Allowed while the owner is away: install packages, download the Playwright browser, start Docker
+  Desktop with throwaway containers, push the feature branch, and keep one draft pull request open.
 
 ## Working rules
 
-- All work stays on the local branch `feat/mvp-phases-3-6`. Nothing is pushed, merged, or deployed.
-- Only the lead agent commits. Commits follow Conventional Commits.
+- All work happens on the branch `feat/mvp-phases-3-6`. Never merge it or push to `main`: that
+  triggers the staging workflow.
+- Only the lead agent commits and pushes. Commits follow Conventional Commits.
+- Never touch the owner's running `yawn-*` containers or the `yawn_postgres-data` volume.
 - Never tick a checklist item without a passing test or a named code reference.
 - Never weaken or delete a test to make a check pass.
 
@@ -22,6 +26,9 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-28 | Upgraded Sentry 10 to 11 with every `dataCollection` category off (`frontend/src/lib/sentry-privacy.ts`). | Sentry 11 collects bodies, cookies and user data by default; bodies carry OTP codes. |
+| 2026-12-28 | Set `agentRules: false` and `experimental.agentUpgrade: false` in `next.config.ts`. | `next dev` otherwise writes its own agent instructions into the repository. |
+| 2026-12-28 | Added `E2E_BACKEND_PORT` for the browser tests. | Windows can reserve port 8100 while Docker Desktop runs. |
 
 ## Hand-test list for the owner
 

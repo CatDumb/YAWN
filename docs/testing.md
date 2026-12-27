@@ -46,6 +46,7 @@ Run the contract from `frontend` with one command:
 npm run test:e2e
 ```
 
-Ports `3100` and `8100` must be free. The command starts isolated Next.js and Django processes,
+Ports `3100` and `8100` must be free. If Windows has reserved `8100` (common while Docker Desktop
+runs), set `E2E_BACKEND_PORT`, for example `18100`. The command starts isolated Next.js and Django processes,
 uses SQLite plus Django's file email backend, and needs no Gmail credentials. OTP mail, test DB,
 screenshots, video, and traces are not retained.

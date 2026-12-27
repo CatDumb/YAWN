@@ -4,6 +4,9 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // Agent guidance lives in docs/agents.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   generateBuildId: () => process.env.NEXT_PUBLIC_APP_VERSION ?? "development",
 };
 
