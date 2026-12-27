@@ -1,5 +1,8 @@
+from datetime import date
+
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -30,6 +33,43 @@ def _managed_company_ids(user):
         is_active=True,
         role=CompanyMembership.Role.HR_ADMIN,
     ).values("company_id")
+
+
+class AuditedAccountsAdmin(admin.ModelAdmin):
+    """Audit form saves and deletes. ``audit_fields`` must hold no private content."""
+
+    audit_fields = ()
+
+    def _audit(self, request, obj, event_type, target_id, **metadata):
+        for name in self.audit_fields:
+            value = getattr(obj, name)
+            metadata[name] = value.isoformat() if isinstance(value, date) else value
+        AuditEvent.objects.create(
+            actor=request.user,
+            event_type=event_type,
+            target_type=obj._meta.label,
+            target_id=str(target_id),
+            metadata=metadata,
+        )
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if form.changed_data or not change:
+            self._audit(
+                request, obj, "accounts.admin_saved", obj.pk, changed_fields=form.changed_data
+            )
+
+    @transaction.atomic
+    def delete_model(self, request, obj):
+        target_id = obj.pk
+        super().delete_model(request, obj)
+        self._audit(request, obj, "accounts.admin_deleted", target_id)
+
+    @transaction.atomic
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            self.delete_model(request, obj)
 
 
 @admin.register(User)
@@ -240,7 +280,8 @@ class AccessRequestAdmin(admin.ModelAdmin):
 
 
 @admin.register(CompanyMembership)
-class CompanyMembershipAdmin(admin.ModelAdmin):
+class CompanyMembershipAdmin(AuditedAccountsAdmin):
+    audit_fields = ("company_id", "user_id", "role", "base_location_id")
     list_display = ["user", "company", "role", "is_active", "joined_at"]
     list_filter = ["company", "role", "is_active"]
     search_fields = ["user__email", "company__name", "company__slug"]
@@ -276,9 +317,13 @@ class CompanyMembershipAdmin(admin.ModelAdmin):
         return queryset.filter(company_id__in=_managed_company_ids(request.user))
 
     def get_readonly_fields(self, request, obj=None):
-        if request.user.is_superuser:
-            return [*self.readonly_fields, "is_active"]
-        return [*self.readonly_fields, "user", "company", "role", "is_active"]
+        readonly_fields = [*self.readonly_fields, "is_active"]
+        if obj is not None:
+            # A move needs a dated base-location row; editing this would rewrite past ratios.
+            readonly_fields.append("base_location")
+        if not request.user.is_superuser:
+            readonly_fields += ["user", "company", "role"]
+        return readonly_fields
 
     @admin.action(description="Deactivate selected memberships")
     @transaction.atomic
@@ -340,5 +385,58 @@ class CompanyMembershipAdmin(admin.ModelAdmin):
             )
 
 
-admin.site.register(Company)
-admin.site.register(ManagerAssignment)
+@admin.register(ManagerAssignment)
+class ManagerAssignmentAdmin(AuditedAccountsAdmin):
+    list_display = ["employee", "manager", "effective_from", "effective_to", "is_active"]
+    list_select_related = [
+        "employee__user",
+        "employee__company",
+        "manager__user",
+        "manager__company",
+    ]
+    audit_fields = ("employee_id", "manager_id", "effective_from", "effective_to", "is_active")
+
+    def _allowed(self, request, obj=None):
+        if not _is_identity_admin(request.user):
+            return False
+        if request.user.is_superuser or obj is None:
+            return True
+        return _managed_company_ids(request.user).filter(company=obj.employee.company_id).exists()
+
+    def has_module_permission(self, request):
+        return self._allowed(request)
+
+    def has_view_permission(self, request, obj=None):
+        return self._allowed(request, obj)
+
+    def has_add_permission(self, request):
+        return self._allowed(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self._allowed(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return self._allowed(request, obj)
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if request.user.is_superuser:
+            return queryset
+        return queryset.filter(employee__company_id__in=_managed_company_ids(request.user))
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        memberships = CompanyMembership.objects.select_related("company", "user")
+        if not request.user.is_superuser:
+            memberships = memberships.filter(company_id__in=_managed_company_ids(request.user))
+        if db_field.name == "manager":
+            memberships = memberships.filter(role=CompanyMembership.Role.MANAGER)
+        return super().formfield_for_foreignkey(db_field, request, queryset=memberships, **kwargs)
+
+    def delete_model(self, request, obj):
+        try:
+            super().delete_model(request, obj)
+        except ValidationError as error:
+            self.message_user(request, error.messages[0], messages.ERROR)
+
+
+admin.site.register(Company, AuditedAccountsAdmin)

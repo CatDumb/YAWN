@@ -28,6 +28,10 @@ def _allow_final_period_mutation():
         _final_period_mutation_allowed.reset(token)
 
 
+# Same origin that migration 0008 gives locations without a fiscal period.
+LOCATION_HISTORY_START = date(1970, 1, 1)
+
+
 class EffectiveDatedModel(models.Model):
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
@@ -65,6 +69,28 @@ class EffectiveDatedModel(models.Model):
     def _started(self, *, company):
         today = timezone.now().astimezone(ZoneInfo(company.timezone)).date()
         return self.effective_from <= today
+
+    def _pin_uncovered_location(self, *, owner_field, current_location_id):
+        """Give uncovered earlier days a dated row before the current-location fallback changes."""
+        if current_location_id is None:
+            return
+        previous = (
+            type(self)
+            .objects.filter(**{owner_field: getattr(self, owner_field)})
+            .filter(effective_from__lt=self.effective_from)
+            .order_by("-effective_from")
+            .first()
+        )
+        gap_start = (
+            previous.effective_to + timedelta(days=1) if previous else LOCATION_HISTORY_START
+        )
+        if gap_start < self.effective_from:
+            type(self)(
+                **{owner_field: getattr(self, owner_field)},
+                base_location_id=current_location_id,
+                effective_from=gap_start,
+                effective_to=self.effective_from - timedelta(days=1),
+            ).save()
 
 
 class FiscalPeriod(models.Model):  # noqa: DJ012
@@ -259,9 +285,12 @@ class EmployeeBaseLocationAssignment(EffectiveDatedModel):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+        employee = CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
         self.full_clean()
         super().save(*args, **kwargs)
+        self._pin_uncovered_location(
+            owner_field="employee_id", current_location_id=employee.base_location_id
+        )
         today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
         if self.effective_from <= today and (
             self.effective_to is None or self.effective_to >= today
@@ -319,9 +348,12 @@ class ProjectBaseLocationAssignment(EffectiveDatedModel):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        Project.objects.select_for_update().get(pk=self.project_id)
+        project = Project.objects.select_for_update().get(pk=self.project_id)
         self.full_clean()
         super().save(*args, **kwargs)
+        self._pin_uncovered_location(
+            owner_field="project_id", current_location_id=project.base_location_id
+        )
         today = timezone.now().astimezone(ZoneInfo(self.project.company.timezone)).date()
         if self.effective_from <= today and (
             self.effective_to is None or self.effective_to >= today
@@ -359,8 +391,6 @@ class EmployeeProjectAssignment(EffectiveDatedModel):
                 immutable_fields=("employee_id", "project_id", "effective_from"),
                 label="employee project-assignment",
             )
-        if self.pk and WorkInOfficeRecord.objects.filter(assignment_snapshot__id=self.pk).exists():
-            raise ValidationError("Historically used assignments cannot be changed.")
         if (
             self.employee_id
             and self.project_id
@@ -424,11 +454,6 @@ class ProjectStatusRule(EffectiveDatedModel):
                 ),
                 label="policy-rule",
             )
-        if (
-            self.pk
-            and WorkInOfficeRecord.objects.filter(policy_snapshot__rule__id=self.pk).exists()
-        ):
-            raise ValidationError("Historically used policy rules cannot be changed.")
         if not 0 <= self.expected_fraction <= 1:
             raise ValidationError("Expected fraction must be between zero and one.")
         overlaps = (

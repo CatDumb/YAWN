@@ -74,6 +74,7 @@ need staff access and active HR/admin membership; superusers retain full access.
 | Disable selected users | `User.is_active=False` | `accounts.user_disabled` |
 | Enable selected users | `User.is_active=True` | `accounts.user_enabled` |
 | Reactivate selected memberships | `CompanyMembership.is_active=True` in permitted company scope | `accounts.membership_reactivated` |
+| Save or delete a membership, manager assignment or company | The form's changes. Base location is read-only after creation: add a dated base-location assignment instead | `accounts.admin_saved`, `accounts.admin_deleted` |
 
 ## Security rules
 

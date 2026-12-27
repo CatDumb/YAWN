@@ -37,6 +37,7 @@ Locked states are in `WorkInOfficeRecord.is_locked`.
 | `approved` | `pending` | `undo_approval`, within 10 seconds | approving manager |
 | `pending_assignment`, `pending` | `pending` with a new owner | `assign_pending_record`, reason required | HR |
 | `approved` | `pending` or `pending_assignment` | `reverse_approved_record`, reason required | HR in Django Admin |
+| `expired_pending`, in a reopened period only | `pending` or `pending_assignment` | `reverse_approved_record`, reason required | HR in Django Admin |
 | `pending`, `pending_assignment` | `expired_pending` | `expire_pending_for_period` | finalization |
 
 HR can also create or correct a record older than yesterday in Django Admin. This calls `save_record`
@@ -52,7 +53,9 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 - Weekends, holidays, approved leave and remote-work exceptions are not eligible
   (`eligibility_reasons`).
 - A rejected record can be corrected until the end of the next company day, never after the period
-  cutoff. HR can extend it by one day in Django Admin.
+  cutoff unless the period was reopened. HR can extend it by one day in Django Admin.
+- Correcting a rejected record to `in_office` checks eligibility again, but not the today-or-yesterday
+  window. Correcting it to `not_in_office` skips both.
 - Dates on or before a transition baseline cutoff are closed.
 
 ## Versions and locks
@@ -70,12 +73,16 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 
 - States: `upcoming`, `active`, `reconciliation`, `final`. Periods cannot overlap. One may be active.
 - `reconciliation_cutoff` defaults to the end of the company day 14 days after `end_date`.
+- Nobody edits the state by hand: it is read-only in Django Admin, and only `upcoming` periods can be
+  deleted there. Saving a period in Django Admin and the daily job both derive it.
 - `advance_fiscal_period_states` saves the date-derived state. Becoming active requires complete rule
   coverage for all three assignment statuses.
 - `run_finalization` runs three checkpointed steps: expire unresolved claims, freeze one
-  `FinalizedLedgerRevision` per active member, purge planner data. Then it sets `final`.
+  `FinalizedLedgerRevision` per member, inactive ones included, purge planner data. Then it sets
+  `final`. `input_versions` holds the IDs of the inputs used.
 - A final period blocks all WIO and approval writes. Only `reopen_fiscal_periods` can reopen it, with
-  a reason. Finalizing again creates a linked successor revision.
+  a reason. Finalizing again creates a linked successor revision. The daily job skips reopened periods,
+  so someone must run `finalize_fiscal_period <id>`.
 - Reports for a final period read the frozen ledger, not live records. New data that a frozen report
   must show has to be added to `_as_json_day` in `reports.py`, with a default for old revisions.
 
@@ -89,6 +96,9 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 - A zero denominator shows `N/A`.
 - Assignment status is `benched` without a project, `same_base` when employee and project locations
   match, otherwise `different_base`. All three inputs are effective-dated.
+- A day without a dated base location uses the current one. Saving a dated location therefore first
+  fills any uncovered days before it with the old location, so past ratios do not move.
+- A started or used assignment, rule or location can only get an end date of today or later.
 - A missing rule on an eligible day raises `ValidationError`.
 - A second "self-submitted" stream uses the same denominator and counts every submitted in-office
   claim: `pending`, `pending_assignment`, `approved`, `rejected`, `expired_pending`.
@@ -105,8 +115,10 @@ Endorsements, evidence and seats must not change any of these numbers.
 - Queue, count, detail and decisions use that snapshot through `scoped_pending`. Later assignment
   changes do not move existing claims.
 - The manager must still be active and still have the manager role when acting.
-- A claim that has left `pending`, or belongs to someone else, returns `400` on decisions and `404` on
-  detail. Its timeline stays visible to the snapshotted manager after the decision.
+- Nobody owns or decides their own claim. `effective_manager`, `assign_pending_record`,
+  `reverse_approved_record` and `scoped_pending` all exclude the claimant.
+- Approving or rejecting a claim that has left `pending` returns `409`. A claim that belongs to someone
+  else returns `400`. Detail returns `404` for both. The timeline stays visible to the snapshotted manager after the decision.
 - `ManagerAssignment` rows cannot overlap for one employee. After they start, only the end date can
   change, and only to today or later.
 - Queue order: claims from a reconciliation period first, then oldest submission. Page size is 50.
@@ -156,6 +168,8 @@ Written by current code:
 - Accounts: `accounts.user_disabled`, `accounts.user_enabled`, `accounts.access_request_approved`,
   `accounts.access_request_rejected`, `accounts.membership_deactivated`,
   `accounts.membership_reactivated`
+- Accounts admin forms (memberships, manager assignments, companies): `accounts.admin_saved`,
+  `accounts.admin_deleted`
 - Record, employee: `work_logs.record_draft_saved`, `work_logs.record_draft_deleted`,
   `work_logs.record_submitted`, `work_logs.record_not_in_office`,
   `work_logs.record_not_in_office_updated`, `work_logs.record_resubmitted`,
@@ -163,10 +177,12 @@ Written by current code:
 - Record, manager: `work_logs.record_approved`, `work_logs.record_rejected`,
   `work_logs.approval_undone`
 - Record, HR: `work_logs.record_pending_assignment_resolved`, `work_logs.record_pending_reassigned`,
-  `work_logs.approval_reversed_by_admin`, `work_logs.record_older_date_overridden`,
+  `work_logs.approval_reversed_by_admin`, `work_logs.expired_claim_restored`,
+  `work_logs.record_older_date_overridden`,
   `work_logs.rejection_correction_extended`
 - Period: `work_logs.period_state_advanced`, `work_logs.finalization_step_completed`,
-  `work_logs.record_expired_pending`, `work_logs.period_finalized`, `work_logs.period_reopened`
+  `work_logs.record_expired_pending`, `work_logs.period_finalized`, `work_logs.period_reopened`,
+  `work_logs.planner_purge_notified` (also the marker that stops a second notice)
 - Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
   `work_logs.transition_baseline_corrected`
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`

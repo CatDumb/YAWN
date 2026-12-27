@@ -6,24 +6,14 @@ Confirmed in the code, or by running it, on 2026-12-28 unless marked as inferred
 
 These are present now. Check whether they are still there before relying on this list.
 
-1. **A manager can approve their own claim after an HR assignment.** `assign_pending_record` does not
-   check that the chosen manager is not the claim's employee. A probe assigned a manager to their own
-   claim, and `approve_record` accepted it.
-2. **HR cannot page the ownership queue in a browser.** The page reads `X-Has-Next`, but Django does not
-   send `Access-Control-Expose-Headers`, so a cross-origin script gets null and
-   the page never offers "Next".
-   Same-origin component tests do not show this. Fix with `CORS_EXPOSE_HEADERS` or a body field.
-3. **Manager assignments and companies are not audited.** `ManagerAssignment` and `Company` use plain
-   `admin.site.register`. HR staff get `403` there unless someone grants Django model permissions, and
-   users with those permissions see all companies.
-4. **Nothing runs the fiscal commands on a schedule.** Period states change only when someone runs
-   `advance_fiscal_periods`.
-5. **The Administration link has no target in the frontend.** `AppShell` links to `/admin/` on the
+1. **The Administration link has no target in the frontend.** `AppShell` links to `/admin/` on the
    frontend origin, and Next.js has no such route or rewrite. It works only behind a proxy that sends
    `/admin/` to Django (inferred).
-6. **Expired claims cannot be recovered.** After a period is reopened, no service or admin action moves a
-   record out of `expired_pending`: it is locked, is not assignable, and is not reversible.
-7. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
+2. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
+   does it.
+3. **The purge notice can repeat.** `notify_planner_purge` stops at the first failed address, and the next
+   daily run mails everyone again. It stops after one complete run or at the cutoff.
+4. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
    The API always returns `self_approval_applies: false`.
 
 ## Backend
@@ -48,8 +38,6 @@ These are present now. Check whether they are still there before relying on this
 - **A failed rejection email cancels the rejection.** `reject_scoped_record` sends it inside the
   transaction, so an SMTP outage returns `503` and holds locks for up to the mail timeout. Do not copy
   this for endorsements or evidence.
-- **A second decision on a claim returns `400`, not `409`.** The claim has left the pending scope before
-  the version is compared.
 - **A new `<str:action>` needs an entry in `ApprovalDecisionView`.** A fixed path placed after that route
   is never reached.
 - **Snapshots hold JSON integers.** `approval_owner_snapshot__membership_id=manager.pk` works;
@@ -60,6 +48,8 @@ These are present now. Check whether they are still there before relying on this
   and must be added to `steps` in `run_finalization`.
 - **`EmployeeBaseLocationAssignment.save()` also updates `CompanyMembership.base_location`.** The dated
   row is the source; the membership field is a cached current value.
+- **Setting `Project.base_location` or `CompanyMembership.base_location` in code still moves past ratios**
+  for days without a dated row. Django Admin blocks it for existing rows. Add a dated assignment.
 
 ## Frontend
 
@@ -82,8 +72,8 @@ These are present now. Check whether they are still there before relying on this
 - The 90-day deadline must be cleared on every path that leaves a decided state: `undo_approval`,
   `reverse_approved_record`, and a correction in `save_record`. `mvp-plan.md` names undo and
   resubmission but not reversal by HR.
-- Daily deletion has to go in the `cleanup` loop or another scheduler. In that loop commands are joined
-  with `&&`, so one failure skips the rest.
+- Daily deletion has to go in the `cleanup` loop or another scheduler. Give it its own line ending in
+  `|| echo ...`, so that one failure does not skip the rest.
 - Deleting a draft deletes the record row. A database cascade does not remove objects from storage, so
   the file needs its own cleanup.
 
@@ -93,8 +83,6 @@ The code is right in each row.
 
 | Document | Says | Code |
 | --- | --- | --- |
-| `docs/wio-approval-flow.md` | Manager and HR claims are approved at once. | They need approval, or wait in `pending_assignment`. |
-| `docs/wio-transition-baseline.md`, `docs/wio-approval-flow.md` | Legacy achieved days count in both streams; the example gives 77.09% approved. | Self-submitted only. The same case gives 8.34% approved and 77.09% self-submitted (`test_transition_baseline_carries_into_local_ratio`). |
 | `ROADMAP.md`, `phase_3_docs/overall.md` section 10 | Expected days are summed and rounded up to a whole day. | Raw sum. Only the percentage is rounded up. The subphase 3.1, 3.2R and 3.4 plans match the code. |
 | `phase_3_docs/overall.md` status and section 0 | Subphases 3.3 to 3.8 are not implemented. | They are implemented. |
 | `phase_3_docs/overall.md` section 0, `subphase-3.8-release-evidence.md` | The WIO browser test was removed. | `tests/e2e/work-in-office.spec.ts` exists. |
@@ -102,7 +90,6 @@ The code is right in each row.
 | `phase_3_docs/overall.md` section 18 | HR reads the audit trail in Django Admin. | `AuditEvent` is not registered there. |
 | `phase_3_docs/overall.md` section 20 | `/reports/ratio/`, `/reports/ratio/export/`, `/intentions/`. | `/reports/`, `/reports/csv/`, `/planner/`. |
 | `phase_3_docs/overall.md` sections 4 and 14 | Theme and language controls before sign-in; validation is translated. | The sign-in screens have neither control and are English. API messages and ledger reasons are English. |
-| `phase_3_docs/subphase-3.3-manager-approval-checklist.md` | A second decision returns a conflict. | `400`. |
 | `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs` and the API. | They do not. |
 | `ROADMAP.md` Phase 8 | Languages and theme switch are future work. | Built in Phase 3. |
 | `docs/testing.md` | `scripts/check.ps1` is the full local gate. | It skips `i18n:check` and end-to-end tests. |

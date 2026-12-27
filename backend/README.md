@@ -91,7 +91,7 @@ approval and is logged without recipient or message content.
 Sessions expire exactly 14 days after login and do not refresh on activity. OTP lifetime is 10
 minutes, verification allows five attempts, resend cooldown is 60 seconds, and limits are five
 requests per email and 100 per request fingerprint per hour. The Compose `cleanup` service runs
-`purge_expired_otps --hours 24` and `clearsessions` every 24 hours.
+`purge_expired_otps --hours 24`, `clearsessions` and `run_fiscal_jobs` every 24 hours.
 
 ## API documentation
 

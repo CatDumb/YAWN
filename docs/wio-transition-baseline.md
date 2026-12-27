@@ -22,9 +22,11 @@ YAWN records the baseline as one **Legacy carry-forward** ledger row on cutoff m
 
 `live target = legacy target + new expected project-status fractions`
 
-`live approved = legacy achieved + new approved in-office WIO days`
+`live approved = new approved in-office WIO days`
 
-The legacy achieved value also contributes to the separate self-submitted audit stream. Legacy daily review state is unavailable, so both streams use the same carry-forward credit for this synthetic row.
+`live self-submitted = legacy achieved + new submitted in-office WIO days`
+
+The legacy achieved value counts only in the self-submitted audit stream. Nobody reviewed those days in YAWN, so they give no approved credit.
 
 Reports containing cutoff include this synthetic row. Reports starting after cutoff contain local history only. Reports ending before cutoff return an error because legacy daily detail is unavailable. The carry-forward is limited to its fiscal period and is included in CSV exports and finalized ledger revisions.
 
@@ -46,7 +48,7 @@ Reports containing cutoff include this synthetic row. Reports starting after cut
 
 ## Worked example
 
-Legacy through June: target `10.50`, achieved `8.25`. July adds `1.50` expected days from project-status policy and one approved office record. Live result is `9.25 / 12.00`, displayed as `77.09%`.
+Legacy through June: target `10.50`, achieved `8.25`. July adds `1.50` expected days from project-status policy and one approved office record. The self-submitted result is `9.25 / 12.00`, displayed as `77.09%`. The approved result is `1.00 / 12.00`, displayed as `8.34%`.
 
 For example, a manager with two pending WIO records dated in July may still enter a June balance. `GET` returns `latest_cutoff_month: "2026-06"`; saving the June balance preserves those July records and immediately returns a locked baseline. A July Planner intention does not change that result.
 
