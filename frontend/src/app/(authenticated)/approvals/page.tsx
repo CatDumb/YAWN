@@ -3,8 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import {
+  auditActionLabel,
+  auditStateLabel,
+} from "@/features/work-in-office/audit-labels";
 import { apiFetch } from "@/lib/api";
+import { responseDetail } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { formatDay } from "@/lib/labels";
 
 type Claim = {
   id: number;
@@ -31,7 +37,6 @@ type ManagerAuditPage = {
 };
 type Role = "employee" | "manager" | "hr_admin" | null;
 type ApprovalsCopy = ReturnType<typeof messagesFor>["approvals"];
-type WorkInOfficeCopy = ReturnType<typeof messagesFor>["workInOffice"];
 type ApprovalCount = { count?: number; oldest_submitted_at?: string | null };
 
 const PAGE_SIZE = 50;
@@ -60,29 +65,6 @@ function localizedDateTime(value: string, language: "en" | "vi") {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
-}
-
-function auditActionLabel(eventType: string, copy: ApprovalsCopy) {
-  const labels: Record<string, string> = {
-    "work_logs.record_submitted": copy.auditSubmitted,
-    "work_logs.record_rejected": copy.auditRejected,
-    "work_logs.record_resubmitted": copy.auditResubmitted,
-    "work_logs.record_approved": copy.auditApproved,
-    "work_logs.record_pending_assignment_resolved":
-      copy.auditAssignmentResolved,
-    "work_logs.record_pending_reassigned": copy.auditReassigned,
-  };
-  return labels[eventType] ?? copy.auditUnknown;
-}
-
-function auditStateLabel(value: string | number, copy: WorkInOfficeCopy) {
-  const labels: Record<string, string> = {
-    pending: copy.statePending,
-    pending_assignment: copy.statePendingAssignment,
-    approved: copy.stateApproved,
-    rejected: copy.stateRejected,
-  };
-  return labels[String(value)] ?? String(value);
 }
 
 function QueuePagination({
@@ -129,6 +111,62 @@ function QueuePagination({
   );
 }
 
+function ClaimNote({
+  claimId,
+  copy,
+}: {
+  claimId: number;
+  copy: ApprovalsCopy;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  async function toggle() {
+    if (note !== null) {
+      setNote(null);
+      return;
+    }
+    setFailed(false);
+    setLoading(true);
+    try {
+      const response = await apiFetch(`/api/v1/approvals/${claimId}/`);
+      if (response.ok)
+        setNote(((await response.json()) as { note: string }).note);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="min-w-40 space-y-1">
+      <span>{copy.noteAvailable}</span>
+      <button
+        aria-expanded={note !== null}
+        className="btn btn-sm btn-ghost"
+        disabled={loading}
+        onClick={() => void toggle()}
+        type="button"
+      >
+        {note === null ? copy.readNote : copy.hideNote}
+      </button>
+      {note !== null ? (
+        <p className="wrap-anywhere whitespace-pre-wrap" role="status">
+          {note}
+        </p>
+      ) : null}
+      {failed ? (
+        <p className="text-error text-sm" role="alert">
+          {copy.noteLoadFailed}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function ClaimSummary({
   claim,
   copy,
@@ -151,7 +189,7 @@ function ClaimSummary({
       </div>
       <div>
         <dt className="text-base-content/60">{copy.workDate}</dt>
-        <dd className="font-medium">{claim.work_date}</dd>
+        <dd className="font-medium">{formatDay(claim.work_date)}</dd>
       </div>
       <div>
         <dt className="text-base-content/60">{copy.submitted}</dt>
@@ -292,7 +330,11 @@ export default function ApprovalsPage() {
         },
       );
       if (!response.ok) {
-        setError(copy.decisionChanged);
+        setError(
+          response.status === 409
+            ? copy.decisionChanged
+            : await responseDetail(response, copy.decisionSaveFailed),
+        );
         return;
       }
       const result = (await response.json()) as Claim;
@@ -321,7 +363,11 @@ export default function ApprovalsPage() {
         }),
       });
       if (!response.ok) {
-        setError(copy.assignmentChanged);
+        setError(
+          response.status === 409
+            ? copy.assignmentChanged
+            : await responseDetail(response, copy.assignmentSaveFailed),
+        );
         return;
       }
       setAssigning(null);
@@ -385,18 +431,25 @@ export default function ApprovalsPage() {
   async function undoApproval() {
     if (!undo) return;
     setError(null);
-    const response = await apiFetch(`/api/v1/approvals/${undo.id}/undo/`, {
-      method: "POST",
-      body: JSON.stringify({ version: undo.version }),
-    });
-    if (!response.ok) {
+    try {
+      const response = await apiFetch(`/api/v1/approvals/${undo.id}/undo/`, {
+        method: "POST",
+        body: JSON.stringify({ version: undo.version }),
+      });
+      if (response.status >= 500) {
+        setError(copy.decisionSaveFailed);
+        return;
+      }
       setUndo(null);
-      setError(copy.undoExpired);
-      return;
+      if (!response.ok) {
+        setError(copy.undoExpired);
+        return;
+      }
+      window.dispatchEvent(new Event("yawn:approvals"));
+      setReloadToken((current) => current + 1);
+    } catch {
+      setError(copy.decisionSaveFailed);
     }
-    setUndo(null);
-    window.dispatchEvent(new Event("yawn:approvals"));
-    setReloadToken((current) => current + 1);
   }
 
   useEffect(() => {
@@ -484,13 +537,19 @@ export default function ApprovalsPage() {
                       </span>
                     </td>
                     <td>{claim.base_location_name ?? "—"}</td>
-                    <td>{claim.work_date}</td>
+                    <td>{formatDay(claim.work_date)}</td>
                     <td>
                       {claim.submitted_at
                         ? localizedDateTime(claim.submitted_at, language)
                         : "—"}
                     </td>
-                    <td>{claim.note_present ? copy.noteAvailable : "—"}</td>
+                    <td>
+                      {claim.note_present ? (
+                        <ClaimNote claimId={claim.id} copy={copy} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td>
                       <div className="space-y-3">
                         {rejecting === claim.id ? (
@@ -577,7 +636,10 @@ export default function ApprovalsPage() {
                                 {timelineEvents.map((event) => (
                                   <li className="text-sm" key={event.id}>
                                     <p className="font-medium">
-                                      {auditActionLabel(event.event_type, copy)}
+                                      {auditActionLabel(
+                                        event.event_type,
+                                        messages.workInOffice,
+                                      )}
                                     </p>
                                     <p className="text-base-content/60">
                                       {localizedDateTime(
@@ -742,7 +804,7 @@ export default function ApprovalsPage() {
                         : copy.assignManager}
                     </button>
                   ) : (
-                    <p className="text-warning text-sm" role="status">
+                    <p className="text-sm font-semibold" role="status">
                       {copy.noManagers}
                     </p>
                   )}
