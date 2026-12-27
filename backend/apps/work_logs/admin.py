@@ -11,6 +11,7 @@ from django.utils.html import strip_tags
 
 from apps.accounts.models import CompanyMembership
 from apps.audit.models import AuditEvent
+from apps.work_logs.lifecycle import advance_fiscal_period_states
 from apps.work_logs.models import (
     ApprovedLeave,
     BaseLocation,
@@ -157,14 +158,30 @@ class FiscalPeriodAdmin(AuditedAdmin):
     list_display = ("name", "company", "start_date", "end_date", "reconciliation_cutoff", "state")
     list_filter = ("company", "state")
     actions = ("clone_selected_period", "reopen_for_correction")
-    readonly_fields = ("reopened_at", "reopened_by")
+    # Finalization must expire, freeze and purge, so the state is never typed in by hand.
+    readonly_fields = ("state", "reopened_at", "reopened_by")
     final_readonly_fields = (
         "company",
         "start_date",
         "end_date",
         "reconciliation_cutoff",
-        "state",
     )
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.state != FiscalPeriod.State.UPCOMING:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        try:
+            advance_fiscal_period_states(company=obj.company)
+        except ValidationError as error:
+            self.message_user(
+                request,
+                f"Period states were not updated: {error.messages[0]}",
+                messages.WARNING,
+            )
 
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = super().get_readonly_fields(request, obj)
@@ -186,7 +203,6 @@ class FiscalPeriodAdmin(AuditedAdmin):
                         + timedelta(days=1)
                         + (source.end_date - source.start_date),
                         "reconciliation_cutoff": "",
-                        "state": FiscalPeriod.State.UPCOMING,
                     }
                 )
         return initial
@@ -278,7 +294,11 @@ class WorkInOfficeRecordAdminForm(forms.ModelForm):
         if work_date >= company_today(employee.company) - timedelta(days=1):
             raise ValidationError("This workflow is only available for older dates.")
         reason = eligibility_reason(employee, work_date)
-        if reason:
+        closes_rejection = (
+            self.instance.review_state == WorkInOfficeRecord.ReviewState.REJECTED
+            and cleaned.get("location_choice") == WorkInOfficeRecord.LocationChoice.NOT_IN_OFFICE
+        )
+        if reason and not closes_rejection:
             raise ValidationError(f"This date is ineligible: {reason}.")
         baseline = WioTransitionBaseline.objects.filter(employee=employee).first()
         if baseline and work_date <= baseline.cutoff_date:
@@ -475,18 +495,23 @@ class WorkInOfficeRecordAdmin(EmployeeScopedAdmin):
                 to_state=record.review_state,
             )
 
-    @admin.action(description="Reverse approved records for audited correction")
+    @admin.action(description="Reverse approved or expired records for audited correction")
     @transaction.atomic
     def reverse_approved_records(self, request, queryset):
         reason, response = self._reason_confirmation(
             request,
             queryset,
-            title="Reverse approved records",
-            submit_label="Reverse approvals",
+            title="Reverse approved or expired records",
+            submit_label="Return to review",
         )
         if response:
             return response
-        for record in queryset.filter(review_state=WorkInOfficeRecord.ReviewState.APPROVED):
+        for record in queryset.filter(
+            review_state__in=(
+                WorkInOfficeRecord.ReviewState.APPROVED,
+                WorkInOfficeRecord.ReviewState.EXPIRED_PENDING,
+            )
+        ):
             try:
                 reverse_approved_record(record=record, actor=request.user, reason=reason)
             except ValidationError as error:
@@ -536,8 +561,14 @@ class TransitionBaselineAdmin(EmployeeScopedAdmin):
         )
 
 
+@admin.register(Project)
+class ProjectAdmin(AuditedAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        # Moving an existing project needs a dated row; editing this would rewrite past ratios.
+        return ("base_location",) if obj else ()
+
+
 admin.site.register(BaseLocation, AuditedAdmin)
-admin.site.register(Project, AuditedAdmin)
 admin.site.register(CompanyHoliday, AuditedAdmin)
 admin.site.register(ApprovedLeave, EmployeeScopedAdmin)
 admin.site.register(RemoteWorkException, EmployeeScopedAdmin)

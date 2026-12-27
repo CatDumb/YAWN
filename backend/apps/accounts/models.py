@@ -191,7 +191,9 @@ class ManagerAssignment(models.Model):
 
     def clean(self):
         super().clean()
-        if self.pk and self.employee_id:
+        if None in (self.manager_id, self.employee_id, self.effective_from):
+            return  # Field validation already reports the missing value.
+        if self.pk:
             original = ManagerAssignment.objects.filter(pk=self.pk).first()
             if original:
                 today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()

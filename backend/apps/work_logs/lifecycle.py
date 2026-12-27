@@ -130,20 +130,15 @@ def synchronize_current_base_locations(*, at=None):
 
 
 @transaction.atomic
-def advance_fiscal_period_states(*, at=None):
-    """Advance all non-final periods to their date-derived persisted state."""
+def advance_fiscal_period_states(*, at=None, company=None):
+    """Advance non-final periods, of one company or all, to their date-derived state."""
     at = at or timezone.now()
-    company_ids = (
-        FiscalPeriod.objects.exclude(state=FiscalPeriod.State.FINAL)
-        .values_list("company_id", flat=True)
-        .distinct()
-    )
+    open_periods = FiscalPeriod.objects.exclude(state=FiscalPeriod.State.FINAL)
+    if company is not None:
+        open_periods = open_periods.filter(company=company)
+    company_ids = open_periods.values_list("company_id", flat=True).distinct()
     list(Company.objects.select_for_update().filter(pk__in=company_ids))
-    periods = list(
-        FiscalPeriod.objects.select_for_update()
-        .select_related("company")
-        .exclude(state=FiscalPeriod.State.FINAL)
-    )
+    periods = list(open_periods.select_for_update().select_related("company"))
     due = [(period, _due_state(period, at=at)) for period in periods]
     for period, state in due:
         if state == FiscalPeriod.State.ACTIVE:
