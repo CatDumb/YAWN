@@ -16,15 +16,19 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { apiFetch } from "../../lib/api";
-import {
-  formatMessage,
-  languageFromDocument,
-  messagesFor,
-  type Language,
-} from "../../lib/i18n";
+import { API_URL } from "../../lib/api-url";
+import { formatMessage, messagesFor } from "../../lib/i18n";
+import { roleLabel } from "../../lib/labels";
+import { syncPreferences, useLanguage } from "../../lib/preferences";
 import { currentUser, logout, responseDetail } from "../auth/api";
 import type { CurrentUser } from "../auth/contracts";
 
@@ -38,6 +42,7 @@ const collapsedTooltipClass = [
 ].join(" ");
 
 type NavigationItem = {
+  external?: boolean;
   href: string;
   icon: LucideIcon;
   label: string;
@@ -65,7 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [language, setLanguage] = useState<Language>("en");
+  const checkingSession = useRef(false);
   const [approvalCount, setApprovalCount] = useState(0);
   const navigationToggleRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDetailsElement>(null);
@@ -74,7 +79,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     navigationSnapshot,
     () => false,
   );
-  const copy = messagesFor(language);
+  const copy = messagesFor(useLanguage());
   const routes: NavigationItem[] = [
     { href: "/dashboard", icon: LayoutDashboard, label: copy.shell.dashboard },
     {
@@ -86,22 +91,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/reports", icon: ChartNoAxesCombined, label: copy.shell.reports },
   ];
 
+  const restoreSession = useCallback(async () => {
+    if (checkingSession.current) return;
+    checkingSession.current = true;
+    const preferences = syncPreferences();
+    try {
+      const { response, user: restored } = await currentUser();
+      // Pages read the language when they mount, so preferences must be in place first.
+      await preferences;
+      if (restored) {
+        setError(null);
+        setUser(restored);
+      } else if (response.status === 401 || response.status === 403)
+        router.replace("/");
+      else
+        setError(
+          await responseDetail(response, messagesFor().shell.sessionError),
+        );
+    } catch {
+      setError(messagesFor().shell.serviceError);
+    } finally {
+      checkingSession.current = false;
+    }
+  }, [router]);
   useEffect(() => {
-    void currentUser()
-      .then(async ({ response, user: restored }) => {
-        if (restored) setUser(restored);
-        else if (response.status === 401 || response.status === 403)
+    const timer = window.setTimeout(() => void restoreSession(), 0);
+    return () => window.clearTimeout(timer);
+  }, [restoreSession]);
+  useEffect(() => {
+    const recheck = async () => {
+      if (checkingSession.current) return;
+      checkingSession.current = true;
+      try {
+        const { response } = await currentUser();
+        if (response.status === 401 || response.status === 403)
           router.replace("/");
-        else setError(await responseDetail(response, copy.shell.sessionError));
-      })
-      .catch(() => setError(copy.shell.serviceError));
-  }, [copy.shell.serviceError, copy.shell.sessionError, router]);
-  useEffect(() => {
-    const syncLanguage = () => setLanguage(languageFromDocument());
-    syncLanguage();
-    window.addEventListener("yawn:preferences", syncLanguage);
-    return () => window.removeEventListener("yawn:preferences", syncLanguage);
-  }, []);
+      } catch {
+        // A network error says nothing about the session, so keep the page and its input.
+      } finally {
+        checkingSession.current = false;
+      }
+    };
+    window.addEventListener("yawn:session-check", recheck);
+    return () => window.removeEventListener("yawn:session-check", recheck);
+  }, [router]);
   useEffect(() => {
     const hasApprovalRole = user?.memberships.some(
       (membership) =>
@@ -124,7 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", refresh);
       window.removeEventListener("yawn:approvals", refresh);
     };
-  }, [user]);
+  }, [pathname, user]);
   useEffect(() => {
     if (navigationToggleRef.current)
       navigationToggleRef.current.checked = false;
@@ -146,11 +179,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     accountMenuRef.current?.removeAttribute("open");
   }
 
-  if (error) {
+  if (error && !user) {
     return (
       <main className="min-h-screen p-6">
         <div className="alert alert-error" role="alert">
           <span>{error}</span>
+          <button
+            className="btn btn-sm"
+            onClick={() => void restoreSession()}
+            type="button"
+          >
+            {copy.common.retry}
+          </button>
         </div>
       </main>
     );
@@ -188,6 +228,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     accessibleLabel = item.label,
   ) => {
     const active = isCurrentRoute(pathname, item.href);
+    const Anchor = item.external ? "a" : Link;
     const Icon = item.icon;
     return (
       <li
@@ -195,7 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         data-tip={isCollapsed ? item.label : undefined}
         key={item.href}
       >
-        <Link
+        <Anchor
           aria-current={active ? "page" : undefined}
           aria-label={accessibleLabel}
           className={`relative flex items-center gap-3 ${
@@ -213,7 +254,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {item.label}
           </span>
           {badge}
-        </Link>
+        </Anchor>
       </li>
     );
   };
@@ -239,6 +280,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="navbar-center font-bold">YAWN</div>
         </div>
+        {error ? (
+          <div className="alert alert-error m-4" role="alert">
+            <span>{error}</span>
+          </div>
+        ) : null}
         {children}
       </div>
       <div className="drawer-side is-drawer-close:overflow-visible">
@@ -324,7 +370,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 : null}
               {canAdmin
                 ? renderNavigationItem({
-                    href: "/admin/",
+                    external: true,
+                    href: `${API_URL}/admin/`,
                     icon: ShieldCheck,
                     label: copy.shell.administration,
                   })
@@ -366,7 +413,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {user.email}
                   </p>
                   <p className="text-base-content/70 truncate text-sm">
-                    {membership?.role} · {membership?.company}
+                    {membership ? roleLabel(membership.role) : null} ·{" "}
+                    {membership?.company}
                   </p>
                 </div>
               </summary>
@@ -379,7 +427,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </li>
                 <li>
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      setError(null);
                       void logout()
                         .then(async (response) => {
                           if (
@@ -396,8 +445,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                               ),
                             );
                         })
-                        .catch(() => setError(copy.shell.serviceError))
-                    }
+                        .catch(() => setError(copy.shell.serviceError));
+                    }}
                     type="button"
                   >
                     <LogOut aria-hidden="true" size={18} />

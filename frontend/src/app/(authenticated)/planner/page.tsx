@@ -6,6 +6,7 @@ import { AppPage } from "@/features/app-shell/app-page";
 import { apiFetch } from "@/lib/api";
 import { responseDetail } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { formatDay, reasonLabel } from "@/lib/labels";
 
 type PreviewDay = {
   date: string;
@@ -538,7 +539,7 @@ export default function PlannerPage() {
               </div>
             ) : null}
             {preview && previewKey !== payloadKey ? (
-              <p className="text-warning mt-3 text-sm">{copy.previewStale}</p>
+              <p className="mt-3 text-sm font-semibold">{copy.previewStale}</p>
             ) : null}
           </div>
         </section>
@@ -549,13 +550,13 @@ export default function PlannerPage() {
               <ul className="list">
                 {preview.map((day) => (
                   <li className="list-row" key={day.date}>
-                    <span>{day.date}</span>
+                    <span>{formatDay(day.date)}</span>
                     <span className="text-base-content/70">
                       {day.eligible
                         ? day.existing
                           ? copy.existingIntention
                           : copy.readyToSave
-                        : day.reason}
+                        : reasonLabel(day.reason ?? "")}
                     </span>
                   </li>
                 ))}
@@ -571,7 +572,7 @@ export default function PlannerPage() {
               <ul className="list">
                 {intentions.map((intention) => (
                   <li className="list-row" key={intention.id}>
-                    <span>{intention.date}</span>
+                    <span>{formatDay(intention.date)}</span>
                     <span>
                       {formatMessage(copy.intentionLine, {
                         commitment: commitmentLabel(intention.commitment, copy),
@@ -579,7 +580,7 @@ export default function PlannerPage() {
                       })}
                       {intention.excluded_reason
                         ? formatMessage(copy.excludedSuffix, {
-                            reason: intention.excluded_reason,
+                            reason: reasonLabel(intention.excluded_reason),
                           })
                         : ""}
                     </span>
@@ -614,7 +615,9 @@ export default function PlannerPage() {
           <section className="card bg-base-200 shadow-sm">
             <div className="card-body">
               <h2 className="card-title">
-                {formatMessage(copy.editTitle, { date: editing.date })}
+                {formatMessage(copy.editTitle, {
+                  date: formatDay(editing.date),
+                })}
               </h2>
               <fieldset className="grid gap-3 sm:grid-cols-2">
                 <label className="fieldset">

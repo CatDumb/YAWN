@@ -201,10 +201,18 @@ function responseFor(url: string) {
       self_submitted_percentage: "111.12",
       self_approval_applies: false,
       percentage: "111.12",
+      unrounded_percentage: "111.111111",
       pending_count: 1,
       pending_assignment_count: 1,
+      remaining_eligible_days: 0,
+      company_date: "2026-07-24",
+      timezone: "Asia/Ho_Chi_Minh",
+      periods: [],
+      period_id: 1,
       period_state: "final",
+      reconciliation_cutoff: "2026-08-14T16:59:59Z",
       revision: 1,
+      corrects_revision: null,
       start_date: "2026-07-01",
       end_date: "2026-07-24",
       ledger: [
@@ -402,6 +410,26 @@ describe("Phase 3 page contracts", () => {
       "Settings saved.",
     );
     expect(document.documentElement.dataset.theme).toBe("yawn-dark");
+  });
+
+  it("shows settings and profile facts in Vietnamese only", async () => {
+    document.documentElement.lang = "vi";
+    apiFetch.mockImplementation(async (url: string) =>
+      url === "/api/v1/preferences/"
+        ? response({ ...preference, language: "vi" })
+        : responseFor(url),
+    );
+    render(<SettingsPage />);
+    expect(
+      await screen.findByText(
+        "FY26 / Đang hoạt động / 1 thg 1, 2026 đến 31 thg 12, 2026",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    render(<ProfilePage />);
+    expect(await screen.findByText("Example / Nhân viên")).toBeInTheDocument();
+    expect(screen.getByText(/^Cùng cơ sở/)).toBeInTheDocument();
   });
 
   it("keeps settings editable when a versioned preference save fails", async () => {
@@ -993,7 +1021,7 @@ describe("Phase 3 page contracts", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await screen.findByRole("heading", { name: "Edit 2026-07-28" });
+    await screen.findByRole("heading", { name: "Edit Jul 28, 2026" });
     fireEvent.click(
       screen.getByRole("button", { name: "Delete series from today" }),
     );

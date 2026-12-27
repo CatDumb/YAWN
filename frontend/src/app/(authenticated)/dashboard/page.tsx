@@ -9,6 +9,7 @@ import { AuditStreamComparison } from "@/features/work-in-office/audit-stream-co
 import { apiFetch } from "@/lib/api";
 import { apiErrorFromResponse, userFacingError } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { apiMessage, periodStateLabel, reasonLabel } from "@/lib/labels";
 
 type DashboardCopy = ReturnType<typeof messagesFor>["dashboard"];
 
@@ -32,7 +33,6 @@ type Ratio = {
   balance: string;
   self_submitted_ratio_display: string;
   self_submitted_balance: string;
-  self_approval_applies: boolean;
   remaining_eligible_days: number | null;
   pending_count: number;
   pending_assignment_count: number;
@@ -220,8 +220,7 @@ function heatmapVisual(
       className: joinClassNames(
         "border-base-300",
         "bg-base-200",
-        "text-base-content/60",
-        "opacity-70",
+        "text-base-content/70",
       ),
       label: copy.stateIneligible,
       symbol: "X",
@@ -280,11 +279,12 @@ function heatmapVisual(
 function stateLabel(day: HeatmapDay, copy: DashboardCopy) {
   if (day.ineligible_reason)
     return formatMessage(copy.ineligibleReason, {
-      reason: day.ineligible_reason,
+      reason: reasonLabel(day.ineligible_reason),
     });
   if (day.review_state) return reviewStateLabel(day.review_state, copy);
   if (day.intention) return heatmapVisual(heatmapState(day), copy).label;
-  if (day.unavailable_reason) return day.unavailable_reason;
+  if (day.unavailable_reason)
+    return apiMessage(day.unavailable_reason, copy.stateEmpty);
   return copy.stateEmpty;
 }
 
@@ -577,7 +577,7 @@ export default function DashboardPage() {
                 <p>
                   {today?.eligibility_reason
                     ? formatMessage(copy.unavailableReason, {
-                        reason: today.eligibility_reason,
+                        reason: reasonLabel(today.eligibility_reason),
                       })
                     : today?.review_state
                       ? formatMessage(copy.currentState, {
@@ -624,8 +624,6 @@ export default function DashboardPage() {
                       approvedLabel={copy.approvedStream}
                       balanceLabel={copy.deficitOrExcess}
                       expectedLabel={ratio.expected_display}
-                      explanation={copy.selfApprovalExplanation}
-                      selfApprovalApplies={ratio.self_approval_applies}
                       selfSubmitted={{
                         days: ratio.self_submitted_days,
                         ratio: ratio.self_submitted_ratio_display,
@@ -663,7 +661,7 @@ export default function DashboardPage() {
                       </div>
                     </dl>
                     <p className="text-base-content/70 text-sm">
-                      {ratio.period_state}
+                      {periodStateLabel(ratio.period_state)}
                       {ratio.reconciliation_cutoff
                         ? formatMessage(copy.cutoffSuffix, {
                             date: formatDate(
@@ -679,7 +677,9 @@ export default function DashboardPage() {
                     </p>
                   </>
                 ) : (
-                  <p>{ratio?.message}</p>
+                  <p>
+                    {apiMessage(ratio?.message ?? "", copy.moduleUnavailable)}
+                  </p>
                 )}
                 <div className="card-actions">
                   <Link className="btn" href="/reports">

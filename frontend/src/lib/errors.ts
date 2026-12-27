@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/nextjs";
 
+import { apiMessage } from "./labels";
+
 export class ApiError<TField extends string = string> extends Error {
   constructor(
     message: string,
@@ -40,7 +42,7 @@ async function responseProblem<TField extends string>(
       typeof data.detail === "string" &&
       data.detail.trim()
     )
-      return { detail: data.detail, fieldErrors };
+      return { detail: apiMessage(data.detail, fallback), fieldErrors };
     return { detail: fallback, fieldErrors };
   } catch {
     // Malformed API responses must not become user-facing technical errors.

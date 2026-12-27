@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AppPage } from "@/features/app-shell/app-page";
 import { apiFetch } from "@/lib/api";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { assignmentLabel, formatDay, roleLabel } from "@/lib/labels";
 
 type Profile = {
   legal_name: string;
@@ -106,7 +107,7 @@ export default function ProfilePage() {
                     {copy.companyRole}
                   </dt>
                   <dd>
-                    {profile.company} / {profile.role}
+                    {profile.company} / {roleLabel(profile.role)}
                   </dd>
                 </div>
                 <div>
@@ -127,8 +128,8 @@ export default function ProfilePage() {
                             : copy.effectiveFrom,
                           {
                             name: profile.manager.name || copy.unnamed,
-                            from: profile.manager.effective_from,
-                            to: profile.manager.effective_to ?? "",
+                            from: formatDay(profile.manager.effective_from),
+                            to: formatDay(profile.manager.effective_to ?? ""),
                           },
                         )
                       : copy.notAssigned}
@@ -146,8 +147,12 @@ export default function ProfilePage() {
                             : copy.effectiveFrom,
                           {
                             name: profile.project_assignment.project,
-                            from: profile.project_assignment.effective_from,
-                            to: profile.project_assignment.effective_to ?? "",
+                            from: formatDay(
+                              profile.project_assignment.effective_from,
+                            ),
+                            to: formatDay(
+                              profile.project_assignment.effective_to ?? "",
+                            ),
                           },
                         )
                       : copy.benched}
@@ -158,7 +163,7 @@ export default function ProfilePage() {
                     {copy.currentPolicy}
                   </dt>
                   <dd>
-                    {profile.policy.assignment_status.replaceAll("_", " ")}
+                    {assignmentLabel(profile.policy.assignment_status)}
                     {profile.policy.expected_fraction
                       ? formatMessage(copy.expectedFraction, {
                           value: profile.policy.expected_fraction,

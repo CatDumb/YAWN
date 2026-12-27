@@ -43,6 +43,16 @@
   --noise: 0;
 }
 
+/* Public pages are prerendered in English; hide them until React shows Vietnamese. */
+html[lang="vi"] [data-language="en"] {
+  visibility: hidden;
+}
+
+/* daisyUI colors soft alert text with the status color, which is only 3:1 in the light theme. */
+.alert-soft {
+  color: var(--color-base-content);
+}
+
 html[data-reduced-motion="reduce"] *,
 html[data-reduced-motion="reduce"] *::before,
 html[data-reduced-motion="reduce"] *::after {

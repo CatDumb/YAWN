@@ -12,17 +12,17 @@ import {
   verifyOtp as verifyOtpCall,
 } from "./api";
 import { isCurrentUser } from "./contracts";
+import { messagesFor } from "../../lib/i18n";
+import { useLanguage } from "../../lib/preferences";
 
 type AuthView = "access-request" | "access-confirmed" | "login";
 
-export const GENERIC_SIGNUP_MESSAGE = "Your access request is pending review.";
-const GENERIC_OTP_MESSAGE =
-  "If your account is eligible, a sign-in code has been sent.";
 export const OTP_LENGTH = 6;
 const OTP_RESEND_SECONDS = 60;
 
 export function useAuthFlow() {
   const router = useRouter();
+  const copy = messagesFor(useLanguage()).auth;
   const [view, setView] = useState<AuthView>("access-request");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,17 +62,12 @@ export function useAuthFlow() {
     try {
       const response = await submitAccessRequestCall(values);
       if (!response.ok) {
-        setError(
-          await responseDetail(
-            response,
-            "Unable to submit request. Try again.",
-          ),
-        );
+        setError(await responseDetail(response, copy.requestFailed));
         return;
       }
       setView("access-confirmed");
     } catch {
-      setError("Unable to submit request. Check connection and try again.");
+      setError(copy.requestOffline);
     } finally {
       setIsSubmitting(false);
     }
@@ -86,9 +81,7 @@ export function useAuthFlow() {
     try {
       const response = await requestOtpCall(email);
       if (!response.ok) {
-        setError(
-          await responseDetail(response, "Unable to request code. Try again."),
-        );
+        setError(await responseDetail(response, copy.codeRequestFailed));
         return;
       }
       const data: unknown = await response.json();
@@ -100,7 +93,7 @@ export function useAuthFlow() {
           ? data.challenge_id
           : "";
       if (!returnedChallengeId) {
-        setError("Unable to request code. Try again.");
+        setError(copy.codeRequestFailed);
         return;
       }
       setLoginEmail(email);
@@ -108,9 +101,9 @@ export function useAuthFlow() {
       setOtpCode("");
       setOtpRequested(true);
       setResendSecondsRemaining(OTP_RESEND_SECONDS);
-      setNotice(GENERIC_OTP_MESSAGE);
+      setNotice(copy.codeSent);
     } catch {
-      setError("Unable to request code. Check connection and try again.");
+      setError(copy.codeRequestOffline);
     } finally {
       setIsSubmitting(false);
     }
@@ -135,29 +128,24 @@ export function useAuthFlow() {
     setNotice(null);
     setOtpError(null);
     if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(otpCode)) {
-      setOtpError("Enter the six-digit code from your email.");
+      setOtpError(copy.codeFormat);
       return;
     }
     setIsSubmitting(true);
     try {
       const response = await verifyOtpCall(challengeId, loginEmail, otpCode);
       if (!response.ok) {
-        setError(
-          await responseDetail(
-            response,
-            "Invalid, expired, or unavailable sign-in code. Request a new code and try again.",
-          ),
-        );
+        setError(await responseDetail(response, copy.codeRejected));
         return;
       }
       const data: unknown = await response.json();
       if (!isCurrentUser(data)) {
-        setError("Unable to finish sign-in. Try again.");
+        setError(copy.signInFailed);
         return;
       }
       router.replace("/dashboard");
     } catch {
-      setError("Unable to verify code. Check connection and try again.");
+      setError(copy.verifyOffline);
     } finally {
       setIsSubmitting(false);
     }
@@ -198,6 +186,7 @@ export function useAuthFlow() {
     accessRequest: {
       submit: submitAccessRequest,
     },
+    copy,
     error,
     isSubmitting,
     login: {

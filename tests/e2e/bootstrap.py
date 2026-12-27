@@ -57,6 +57,17 @@ def bootstrap() -> None:
         role=CompanyMembership.Role.MANAGER,
         user=manager_user,
     )
+    # Signs in with a Vietnamese device; kept apart so other journeys stay in English.
+    CompanyMembership.objects.create(
+        company=company,
+        is_active=True,
+        role=CompanyMembership.Role.EMPLOYEE,
+        user=User.objects.create_user(
+            email="e2e.vietnamese@example.com",
+            first_name="E2E",
+            last_name="Vietnamese",
+        ),
+    )
     ManagerAssignment.objects.create(
         employee=employee,
         manager=manager,

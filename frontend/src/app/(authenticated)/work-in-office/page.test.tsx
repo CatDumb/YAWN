@@ -133,7 +133,7 @@ describe("WorkInOfficePage", () => {
     render(<WorkInOfficePage />);
 
     expect(
-      await screen.findByRole("link", { name: /2026-07-22/ }),
+      await screen.findByRole("link", { name: /Jul 22, 2026/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Saved record missing.",
