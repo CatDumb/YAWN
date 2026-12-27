@@ -2875,7 +2875,7 @@ def test_dashboard_ratio_keeps_verified_progress_when_future_projection_has_poli
 
 def test_csv_escapes_dynamic_formula_cells():
     report = {
-        "period": SimpleNamespace(name="=danger", pk=1, state="active"),
+        "period": SimpleNamespace(name="=danger", pk=1, derived_state="active"),
         "revision": None,
         "ledger": [
             {
@@ -2899,7 +2899,7 @@ def test_csv_escapes_dynamic_formula_cells():
 
 def test_csv_localizes_vietnamese_metadata_and_values():
     report = {
-        "period": SimpleNamespace(name="FY26", pk=1, state="reconciliation"),
+        "period": SimpleNamespace(name="FY26", pk=1, derived_state="reconciliation"),
         "revision": None,
         "ledger": [
             {

@@ -37,6 +37,8 @@ APPROVAL_EMAIL = {
 def saved_language(recipient: str) -> str | None:
     return (
         UserPreference.objects.filter(user__email__iexact=recipient)
+        # Signing in creates this untouched default row; it is not a choice of English.
+        .exclude(version=1, language=UserPreference.Language.ENGLISH)
         .values_list("language", flat=True)
         .first()
     )

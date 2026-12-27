@@ -129,6 +129,17 @@ def test_corrected_final_report_names_the_revision_it_corrects(client, employee)
     assert ["Correction", "Corrects revision 1"] in rows
 
 
+def test_csv_and_page_show_the_same_period_state(client, employee):
+    # The stored state lags until the daily job runs.
+    period(employee, "June", date(2026, 6, 1), date(2026, 6, 30), FiscalPeriod.State.ACTIVE)
+    client.force_login(employee.user)
+    query = "?start_date=2026-06-01&end_date=2026-06-30"
+
+    assert client.get(f"/api/v1/reports/{query}").json()["period_state"] == "reconciliation"
+    rows = csv_rows(client.get(f"/api/v1/reports/csv/{query}"))
+    assert ["Period state", "Reconciliation"] in rows
+
+
 def test_csv_lists_every_day_with_assignment_rule_and_location(employee):
     period(employee, "July", date(2026, 7, 1), date(2026, 7, 31))
     WorkInOfficeRecord.objects.create(
@@ -157,7 +168,7 @@ def test_csv_lists_every_day_with_assignment_rule_and_location(employee):
 @pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t=", "\r=", "\n="])
 def test_csv_neutralizes_spreadsheet_formulas(prefix):
     report = {
-        "period": SimpleNamespace(name=f"{prefix}1+1", pk=1, state="active"),
+        "period": SimpleNamespace(name=f"{prefix}1+1", pk=1, derived_state="active"),
         "revision": None,
         "ledger": [],
     }

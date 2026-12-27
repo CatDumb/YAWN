@@ -266,7 +266,7 @@ def csv_response(report, *, start_date, end_date, language="en"):
     def reason(value):
         return "; ".join(copy["reasons"].get(part, part) for part in (value or "").split("; "))
 
-    state = copy["states"].get(report["period"].state, report["period"].state)
+    state = copy["states"].get(report["period"].derived_state, report["period"].derived_state)
     writer.writerow([copy["period"], safe(report["period"].name)])
     writer.writerow([copy["period_id"], report["period"].pk])
     writer.writerow([copy["period_state"], safe(state)])
