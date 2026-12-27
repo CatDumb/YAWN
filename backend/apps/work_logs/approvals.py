@@ -78,12 +78,16 @@ def role_membership(user, role, label):
     return membership
 
 
-def scoped_pending(manager):
+def _owned_claims(manager):
+    """Claims this manager may decide: never their own, whatever the snapshot says."""
     return WorkInOfficeRecord.objects.filter(
         employee__company=manager.company,
-        review_state=WorkInOfficeRecord.ReviewState.PENDING,
         approval_owner_snapshot__membership_id=manager.pk,
-    )
+    ).exclude(employee=manager)
+
+
+def scoped_pending(manager):
+    return _owned_claims(manager).filter(review_state=WorkInOfficeRecord.ReviewState.PENDING)
 
 
 def _locked_actor_scope(*, membership, role, label):
@@ -110,9 +114,11 @@ def _locked_actor_scope(*, membership, role, label):
 
 
 def _locked_scoped_record(*, manager, record_id):
-    identity = scoped_pending(manager).select_related("employee").filter(pk=record_id).first()
+    identity = _owned_claims(manager).select_related("employee").filter(pk=record_id).first()
     if identity is None:
         raise ValidationError("Claim is unavailable or outside your assignment scope.")
+    if identity.review_state != WorkInOfficeRecord.ReviewState.PENDING:
+        raise RuntimeError("stale")
     period = lock_wio_period(
         company_id=identity.employee.company_id,
         work_date=identity.work_date,
@@ -122,9 +128,11 @@ def _locked_scoped_record(*, manager, record_id):
         role=CompanyMembership.Role.MANAGER,
         label="manager",
     )
-    record = scoped_pending(manager).select_for_update().filter(pk=record_id).first()
+    record = _owned_claims(manager).select_for_update().filter(pk=record_id).first()
     if record is None:
         raise ValidationError("Claim is unavailable or outside your assignment scope.")
+    if record.review_state != WorkInOfficeRecord.ReviewState.PENDING:
+        raise RuntimeError("stale")
     return record, period, manager
 
 
@@ -287,6 +295,8 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
         )
     if manager is None:
         raise ValidationError("Choose an active manager in the same company.")
+    if manager.pk == record.employee_id:
+        raise ValidationError("Choose a manager other than the person who made this claim.")
     previous_state = record.review_state
     previous_manager_id = record.approval_owner_snapshot.get("membership_id")
     if (

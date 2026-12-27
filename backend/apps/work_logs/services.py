@@ -353,6 +353,7 @@ def effective_manager(employee, work_date):
             is_active=True,
             effective_from__lte=work_date,
         )
+        .exclude(manager=employee)
         .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=work_date))
         .order_by("effective_from", "pk")[:2]
     )
@@ -376,7 +377,7 @@ def reject_record(*, record, actor, reason, period=None):
         datetime.combine(company_today(record.employee.company) + timedelta(days=1), time.max),
         ZoneInfo(record.employee.company.timezone),
     )
-    if period and period.reconciliation_cutoff:
+    if period and period.reopened_at is None:
         deadline = min(deadline, period.reconciliation_cutoff)
     record.review_state = WorkInOfficeRecord.ReviewState.REJECTED
     record.approver_note = reason
@@ -480,16 +481,19 @@ def save_record(
         raise ValidationError("Rejected records require a corrected work location.")
     if not save_as_draft and not location_choice:
         raise ValidationError("Choose a work location or explicitly save a draft.")
-    if override_reason:
-        if work_date >= company_today(employee.company) - timedelta(days=1):
-            raise ValidationError("Overrides are only available for older dates.")
+    closes_rejection = (
+        correction and location_choice == WorkInOfficeRecord.LocationChoice.NOT_IN_OFFICE
+    )
+    if override_reason and work_date >= company_today(employee.company) - timedelta(days=1):
+        raise ValidationError("Overrides are only available for older dates.")
+    if override_reason or correction:
         reason = eligibility_reason(employee, work_date)
-        if reason:
+        if reason and not closes_rejection:
             raise ValidationError(f"This date is ineligible: {reason}.")
-        if period is None:
-            raise ValidationError("Older-date overrides must belong to a fiscal period.")
-    elif not correction:
+    else:
         validate_record_date(employee, work_date)
+    if override_reason and period is None:
+        raise ValidationError("Older-date overrides must belong to a fiscal period.")
     snapshot = snapshot_for(employee, work_date)
     old_state = record.review_state if record else None
     old_location_choice = record.location_choice if record else None
@@ -682,6 +686,7 @@ def undo_self_approval(*, employee, record_id, version, actor):
 
 @transaction.atomic
 def reverse_approved_record(*, record, actor, reason):
+    """Return an approved claim, or one expired before an audited reopen, to review."""
     if not reason or not reason.strip():
         raise ValidationError("An audit reason is required.")
     identity = WorkInOfficeRecord.objects.select_related("employee").get(pk=record.pk)
@@ -713,15 +718,23 @@ def reverse_approved_record(*, record, actor, reason):
     if record.employee_id != expected_employee_id or record.work_date != expected_work_date:
         raise RuntimeError("stale")
     record.employee = locked_employee
-    if record.review_state != WorkInOfficeRecord.ReviewState.APPROVED:
-        raise ValidationError("Only approved records can be reversed.")
+    previous_state = record.review_state
+    expired = previous_state == WorkInOfficeRecord.ReviewState.EXPIRED_PENDING
+    if not expired and previous_state != WorkInOfficeRecord.ReviewState.APPROVED:
+        raise ValidationError("Only approved or expired records can be reversed.")
+    if expired and (period is None or period.reopened_at is None):
+        raise ValidationError("Expired claims can only be corrected in a reopened fiscal period.")
     if period and (period.state == FiscalPeriod.State.FINAL or _past_unreopened_cutoff(period)):
         raise ValidationError("The fiscal period must be reopened before approval reversal.")
-    previous_approval = {
-        "previous_approval_method": record.approval_method,
-        "previous_approved_at": record.approved_at.isoformat() if record.approved_at else None,
-        "previous_approved_by_snapshot": record.approved_by_snapshot,
-    }
+    previous_approval = (
+        {}
+        if expired
+        else {
+            "previous_approval_method": record.approval_method,
+            "previous_approved_at": record.approved_at.isoformat() if record.approved_at else None,
+            "previous_approved_by_snapshot": record.approved_by_snapshot,
+        }
+    )
     owner_id = record.approval_owner_snapshot.get("membership_id")
     owner_is_usable = (
         bool(owner_id)
@@ -731,7 +744,9 @@ def reverse_approved_record(*, record, actor, reason):
             is_active=True,
             user__is_active=True,
             role=CompanyMembership.Role.MANAGER,
-        ).exists()
+        )
+        .exclude(pk=record.employee_id)
+        .exists()
     )
     record.approval_owner_snapshot = record.approval_owner_snapshot if owner_is_usable else {}
     record.review_state = (
@@ -756,10 +771,14 @@ def reverse_approved_record(*, record, actor, reason):
     )
     audit_record(
         actor=actor,
-        event_type="work_logs.approval_reversed_by_admin",
+        event_type=(
+            "work_logs.expired_claim_restored"
+            if expired
+            else "work_logs.approval_reversed_by_admin"
+        ),
         record=record,
         reason=reason.strip(),
-        from_state=WorkInOfficeRecord.ReviewState.APPROVED,
+        from_state=previous_state,
         to_state=record.review_state,
         **previous_approval,
     )
