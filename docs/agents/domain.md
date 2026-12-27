@@ -73,16 +73,18 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 
 - States: `upcoming`, `active`, `reconciliation`, `final`. Periods cannot overlap. One may be active.
 - `reconciliation_cutoff` defaults to the end of the company day 14 days after `end_date`.
-- Nobody edits the state by hand: it is read-only in Django Admin, and only `upcoming` periods can be
-  deleted there. Saving a period in Django Admin and the daily job both derive it.
+- Nobody edits the state by hand: it is read-only in Django Admin. After `upcoming`, the company and
+  start date are read-only too, and the period cannot be deleted there. Saving a period in Django Admin and the daily job both derive it.
 - `advance_fiscal_period_states` saves the date-derived state. Becoming active requires complete rule
   coverage for all three assignment statuses.
 - `run_finalization` runs three checkpointed steps: expire unresolved claims, freeze one
   `FinalizedLedgerRevision` per member, inactive ones included, purge planner data. Then it sets
-  `final`. `input_versions` holds the IDs of the inputs used.
+  `final`. `input_versions` holds the IDs of the inputs used. An inactive member whose ledger cannot be
+  calculated is skipped and listed in the step metadata; for an active member this is an error.
 - A final period blocks all WIO and approval writes. Only `reopen_fiscal_periods` can reopen it, with
   a reason. Finalizing again creates a linked successor revision. The daily job skips reopened periods,
-  so someone must run `finalize_fiscal_period <id>`.
+  so someone must run `finalize_fiscal_period <id>`. It also needs its own
+  `work_logs.finalization_scheduled` event, written in the 14 days before the cutoff.
 - Reports for a final period read the frozen ledger, not live records. New data that a frozen report
   must show has to be added to `_as_json_day` in `reports.py`, with a default for old revisions.
 
@@ -96,8 +98,10 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 - A zero denominator shows `N/A`.
 - Assignment status is `benched` without a project, `same_base` when employee and project locations
   match, otherwise `different_base`. All three inputs are effective-dated.
-- A day without a dated base location uses the current one. Saving a dated location therefore first
-  fills any uncovered days before it with the old location, so past ratios do not move.
+- A day without a dated base location uses the current one. Before that
+  current one changes, `set_current_base_location` gives every uncovered earlier day a dated row with
+  the old location, so past ratios do not move. For an employee without a location that row is empty;
+  people cannot enter an empty one. Never update `base_location` in another way.
 - A started or used assignment, rule or location can only get an end date of today or later.
 - A missing rule on an eligible day raises `ValidationError`.
 - A second "self-submitted" stream uses the same denominator and counts every submitted in-office
@@ -128,7 +132,7 @@ Endorsements, evidence and seats must not change any of these numbers.
 - `WorkIntentionSeries` and `WorkIntentionOccurrence` belong to one employee. No other role can read
   them in the product, and the models are not registered in Django Admin.
 - Intentions never add ratio credit and never appear in reports or CSV.
-- Changes write no `AuditEvent`. Logs contain only an error class.
+- Changes write no `AuditEvent`. Only the purge notice does, without content. Logs contain only an error class.
 - Finalization deletes them.
 
 ## Audit events
@@ -161,7 +165,8 @@ Written by current code:
   `work_logs.rejection_correction_extended`
 - Period: `work_logs.period_state_advanced`, `work_logs.finalization_step_completed`,
   `work_logs.record_expired_pending`, `work_logs.period_finalized`, `work_logs.period_reopened`,
-  `work_logs.planner_purge_notified` (also the marker that stops a second notice)
+  `work_logs.finalization_scheduled`, `work_logs.planner_purge_notified` (one per person told, with only
+  the membership ID; it stops a second notice)
 - Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
   `work_logs.transition_baseline_corrected`
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`

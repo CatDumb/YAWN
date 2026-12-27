@@ -47,8 +47,12 @@ if another fails. A host that does not use Compose must schedule the same three 
 
 `run_fiscal_jobs` moves fiscal periods to the state their dates require, mails the Planner purge notice
 from 14 days before the cutoff, and finalizes periods past their cutoff: it expires open claims,
-freezes the ledgers and purges Planner data. Repeating it is safe. It skips periods that HR/admin
-reopened; run `python manage.py finalize_fiscal_period <id>` for those after the correction.
+freezes the ledgers and purges Planner data. Repeating it is safe, and each person gets the notice once.
+
+Two kinds of period are never finalized automatically: those HR/admin reopened, and those the job did not
+see during the 14 days before their cutoff, such as old periods on the first run. Nobody was warned
+about the second kind, and expiry and purging cannot be undone. The job log names each one daily.
+Review it, then run `python manage.py finalize_fiscal_period <id>`.
 
 Release test: submit public request, approve in Admin, receive approval email, open homepage,
 request Gmail OTP, verify frontend session, wait 60 seconds, resend, then confirm logout and login

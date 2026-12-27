@@ -10,10 +10,8 @@ These are present now. Check whether they are still there before relying on this
    frontend origin, and Next.js has no such route or rewrite. It works only behind a proxy that sends
    `/admin/` to Django (inferred).
 2. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
-   does it.
-3. **The purge notice can repeat.** `notify_planner_purge` stops at the first failed address, and the next
-   daily run mails everyone again. It stops after one complete run or at the cutoff.
-4. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
+   does it. The same goes for periods that were past their cutoff before the daily job first ran.
+3. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
    The API always returns `self_approval_applies: false`.
 
 ## Backend

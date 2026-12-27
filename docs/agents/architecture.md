@@ -94,8 +94,8 @@ the membership ID.
 
 The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions` and `run_fiscal_jobs` once a
 day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
-sends the Planner purge notice once per period, and finalizes periods past their cutoff, but never a
-reopened one. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
+sends each person the Planner purge notice once, and finalizes periods past their cutoff. It never
+finalizes a reopened period, or one it did not see during the 14 days before the cutoff. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
 manual use.
 There is no task queue; email is sent inside the web request.
 
