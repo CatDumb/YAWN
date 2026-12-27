@@ -17,6 +17,8 @@ import {
   messagesFor,
 } from "../../lib/i18n";
 import { ApiError, userFacingError } from "../../lib/errors";
+import { tagAfterSave, type Colleague } from "../endorsements/api";
+import { ColleagueField } from "../endorsements/colleague-field";
 
 type Props = { record?: WorkInOfficeRecord; initialDate?: string };
 type DraftChoice = "in_office" | "not_in_office" | "";
@@ -63,6 +65,7 @@ export function RecordForm({ record, initialDate }: Props) {
     conflictDraft.choice ?? record?.location_choice ?? "",
   );
   const [note, setNote] = useState(conflictDraft.note ?? record?.note ?? "");
+  const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -116,10 +119,12 @@ export function RecordForm({ record, initialDate }: Props) {
         record ? String(record.id) : undefined,
         copy.saveRecordFailed,
       );
+      const taggingFailed = await tagAfterSave(saved, colleagues);
       router.replace(
-        saved.approval_method === "self_approved"
-          ? `/work-in-office/${saved.id}`
-          : `/work-in-office?saved=${saved.id}`,
+        taggingFailed ??
+          (saved.approval_method === "self_approved"
+            ? `/work-in-office/${saved.id}`
+            : `/work-in-office?saved=${saved.id}`),
       );
     } catch (reason) {
       const conflict = reason instanceof ApiError && reason.status === 409;
@@ -344,6 +349,9 @@ export function RecordForm({ record, initialDate }: Props) {
               </p>
             ) : null}
           </label>
+        ) : null}
+        {!record && choice === "in_office" ? (
+          <ColleagueField onChange={setColleagues} value={colleagues} />
         ) : null}
         <div className="card-actions justify-between">
           {canSaveDraft ? (

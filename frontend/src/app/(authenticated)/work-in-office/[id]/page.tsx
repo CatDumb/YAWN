@@ -11,6 +11,7 @@ import {
   type WorkInOfficeRecordDetail,
 } from "@/features/work-in-office/api";
 import { AppPage } from "@/features/app-shell/app-page";
+import { EndorsementPanel } from "@/features/endorsements/endorsement-panel";
 import { userFacingError } from "@/lib/errors";
 import { RecordForm } from "@/features/work-in-office/record-form";
 import { languageFromDocument, messagesFor } from "@/lib/i18n";
@@ -171,6 +172,9 @@ export default function WorkInOfficeDetailPage({
                   {copy.deleteDraft}
                 </button>
               </div>
+            ) : null}
+            {record.location_choice === "in_office" ? (
+              <EndorsementPanel recordId={record.id} />
             ) : null}
             <section className="card bg-base-200 mt-6 shadow-sm">
               <div className="card-body">

@@ -61,8 +61,9 @@ describe("AppShell navigation", () => {
       response: new Response(null, { status: 200 }),
       user: manager,
     });
-    state.apiFetch.mockResolvedValue(
-      new Response(JSON.stringify({ count: 3 }), { status: 200 }),
+    // A response body can be read once, and the shell reads two counts.
+    state.apiFetch.mockImplementation(
+      async () => new Response(JSON.stringify({ count: 3 }), { status: 200 }),
     );
     state.logout.mockResolvedValue(new Response(null, { status: 204 }));
   });
@@ -146,6 +147,11 @@ describe("AppShell navigation", () => {
         name: "Approvals: 3 pending claim(s)",
       }),
     ).toBeVisible();
+    expect(
+      await screen.findByRole("link", {
+        name: "Endorsements: 3 waiting for your answer",
+      }),
+    ).toHaveAttribute("href", "/endorsements");
     expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
 
     fireEvent.click(

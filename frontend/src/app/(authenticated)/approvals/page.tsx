@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import { EndorsementSummary } from "@/features/endorsements/endorsement-summary";
 import { apiFetch } from "@/lib/api";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
 
@@ -562,6 +563,7 @@ export default function ApprovalsPage() {
                             </button>
                           </div>
                         )}
+                        <EndorsementSummary claimId={claim.id} />
                         {timelineClaim === claim.id ? (
                           <div
                             className="border-base-300 min-w-64 border-t pt-3"

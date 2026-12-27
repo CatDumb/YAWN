@@ -39,6 +39,7 @@ const sourceDirectory = join(scriptDirectory, "..", "src");
 const phase3Roots = [
   "app/(authenticated)",
   "features/app-shell",
+  "features/endorsements",
   "features/work-in-office",
 ].map((part) => join(sourceDirectory, part));
 const literalAttributeAllowlist = new Set([
