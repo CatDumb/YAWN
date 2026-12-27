@@ -1,0 +1,160 @@
+# Domain rules
+
+"WIO" means work-in-office. "Record" and "claim" both mean `WorkInOfficeRecord` in
+`backend/apps/work_logs/models.py`; a claim is a submitted in-office record.
+
+## Record
+
+- One record per employee membership and `work_date`, enforced by a unique constraint.
+- `location_choice`: `in_office`, `not_in_office`, or null (drafts only).
+- `note` is the employee's note, allowed only for `in_office`. `approver_note` holds the manager's
+  rejection reason, despite its name.
+- `assignment_snapshot`, `policy_snapshot`, `approval_owner_snapshot` and `approved_by_snapshot` are
+  JSON copies taken at write time.
+
+| State | Meaning | Employee can edit |
+| --- | --- | --- |
+| `draft` | Reserves the date. | yes, and delete |
+| `pending` | Waits for the snapshotted manager. | no |
+| `pending_assignment` | No effective manager. Waits for HR. | no |
+| `approved` | Earns one day of credit. | no |
+| `rejected` | Must be corrected before `correction_deadline`. | yes, not back to draft |
+| `not_required` | Not in office. No approval. | yes, inside the normal date window |
+| `expired_pending` | Unresolved at final cutoff. No credit. | no |
+
+Locked states are in `WorkInOfficeRecord.is_locked`.
+
+## Transitions
+
+| From | To | Function | Actor |
+| --- | --- | --- | --- |
+| none, `draft` | `draft` | `save_record(save_as_draft=True)` | employee |
+| `draft` | deleted | `save_record(delete_draft=True)` | employee |
+| none, `draft`, `not_required`, `rejected` | `pending` or `pending_assignment` | `save_record` with `in_office` | employee |
+| none, `draft`, `not_required`, `rejected` | `not_required` | `save_record` with `not_in_office` | employee |
+| `pending` | `approved` | `approve_record` | owning manager |
+| `pending` | `rejected` | `reject_scoped_record`, then `reject_record` | owning manager |
+| `approved` | `pending` | `undo_approval`, within 10 seconds | approving manager |
+| `pending_assignment`, `pending` | `pending` with a new owner | `assign_pending_record`, reason required | HR |
+| `approved` | `pending` or `pending_assignment` | `reverse_approved_record`, reason required | HR in Django Admin |
+| `pending`, `pending_assignment` | `expired_pending` | `expire_pending_for_period` | finalization |
+
+HR can also create or correct a record older than yesterday in Django Admin. This calls `save_record`
+with `override_reason`.
+
+Self-approval is legacy. `ApprovalMethod.SELF_APPROVED`, `undo_self_approval` and its endpoint still
+exist, but no current code path creates a self-approved record. Managers and HR need approval too
+(`test_privileged_submission_still_requires_manager_approval`).
+
+## Dates and deadlines
+
+- Employees may submit today or yesterday in the company time zone (`validate_record_date`).
+- Weekends, holidays, approved leave and remote-work exceptions are not eligible
+  (`eligibility_reasons`).
+- A rejected record can be corrected until the end of the next company day, never after the period
+  cutoff. HR can extend it by one day in Django Admin.
+- Dates on or before a transition baseline cutoff are closed.
+
+## Versions and locks
+
+- Records, intentions, preferences and transition baselines have an integer `version`. Clients send
+  the version they read. Every write adds one. A missing or stale version returns `409`.
+- Services raise `RuntimeError("stale")` for a version or identity conflict and Django
+  `ValidationError` for a broken rule.
+- Lock order for WIO writes: company, fiscal period, user, membership, record. `lock_wio_period` does
+  the first two and rejects a final or past-cutoff period. Do not lock a record first.
+- After locking, services read the row again and compare it with the identity seen before the lock.
+  `_locked_scoped_record` and `_locked_actor_scope` in `approvals.py` are the short examples.
+
+## Fiscal periods
+
+- States: `upcoming`, `active`, `reconciliation`, `final`. Periods cannot overlap. One may be active.
+- `reconciliation_cutoff` defaults to the end of the company day 14 days after `end_date`.
+- `advance_fiscal_period_states` saves the date-derived state. Becoming active requires complete rule
+  coverage for all three assignment statuses.
+- `run_finalization` runs three checkpointed steps: expire unresolved claims, freeze one
+  `FinalizedLedgerRevision` per active member, purge planner data. Then it sets `final`.
+- A final period blocks all WIO and approval writes. Only `reopen_fiscal_periods` can reopen it, with
+  a reason. Finalizing again creates a linked successor revision.
+- Reports for a final period read the frozen ledger, not live records. New data that a frozen report
+  must show has to be added to `_as_json_day` in `reports.py`, with a default for old revisions.
+
+## Ratio
+
+`calculate_ratio` and `ratio_ledger` in `ratio.py`:
+
+- Each eligible day adds its rule's `expected_fraction` to the denominator.
+- Ratio is `approved days / raw expected sum`. The sum is not rounded to a whole day.
+- The percentage is rounded up to two decimals (`percentage_up`) and is not capped.
+- A zero denominator shows `N/A`.
+- Assignment status is `benched` without a project, `same_base` when employee and project locations
+  match, otherwise `different_base`. All three inputs are effective-dated.
+- A missing rule on an eligible day raises `ValidationError`.
+- A second "self-submitted" stream uses the same denominator and counts every submitted in-office
+  claim: `pending`, `pending_assignment`, `approved`, `rejected`, `expired_pending`.
+- A `WioTransitionBaseline` adds its target to the denominator and its achieved days to the
+  self-submitted stream only. It gives no approved credit.
+
+Endorsements, evidence and seats must not change any of these numbers.
+
+## Approval ownership
+
+- `save_record` stores the manager effective on the **work date**, found by `effective_manager`, as
+  `approval_owner_snapshot = {"membership_id", "assignment_id"}`. After an HR assignment the keys are
+  `membership_id`, `assigned_by_membership_id` and `assigned_reason`.
+- Queue, count, detail and decisions use that snapshot through `scoped_pending`. Later assignment
+  changes do not move existing claims.
+- The manager must still be active and still have the manager role when acting.
+- A claim that has left `pending`, or belongs to someone else, returns `400` on decisions and `404` on
+  detail. Its timeline stays visible to the snapshotted manager after the decision.
+- `ManagerAssignment` rows cannot overlap for one employee. After they start, only the end date can
+  change, and only to today or later.
+- Queue order: claims from a reconciliation period first, then oldest submission. Page size is 50.
+
+## Planner privacy
+
+- `WorkIntentionSeries` and `WorkIntentionOccurrence` belong to one employee. No other role can read
+  them in the product, and the models are not registered in Django Admin.
+- Intentions never add ratio credit and never appear in reports or CSV.
+- Changes write no `AuditEvent`. Logs contain only an error class.
+- Finalization deletes them.
+
+## Audit events
+
+`AuditEvent` in `apps/audit/models.py` has `actor`, `event_type`, `target_type`, `target_id` and
+`metadata`. For a WIO record use `audit_record`, which adds work date, actor role, company, version and
+optional reason.
+
+Who sees record events: the employee gets the full raw `metadata` (`AuditEventSerializer`). The
+snapshotted manager gets only `actor_role`, `reason`, `revision`, `from_state` and `to_state`
+(`ManagerAuditEventSerializer`).
+
+Written by current code:
+
+- Auth: `auth.otp_login_succeeded`, `auth.logout`
+- Accounts: `accounts.user_disabled`, `accounts.user_enabled`, `accounts.access_request_approved`,
+  `accounts.access_request_rejected`, `accounts.membership_deactivated`,
+  `accounts.membership_reactivated`
+- Record, employee: `work_logs.record_draft_saved`, `work_logs.record_draft_deleted`,
+  `work_logs.record_submitted`, `work_logs.record_not_in_office`,
+  `work_logs.record_not_in_office_updated`, `work_logs.record_resubmitted`,
+  `work_logs.record_rejection_corrected_not_in_office`
+- Record, manager: `work_logs.record_approved`, `work_logs.record_rejected`,
+  `work_logs.approval_undone`
+- Record, HR: `work_logs.record_pending_assignment_resolved`, `work_logs.record_pending_reassigned`,
+  `work_logs.approval_reversed_by_admin`, `work_logs.record_older_date_overridden`,
+  `work_logs.rejection_correction_extended`
+- Period: `work_logs.period_state_advanced`, `work_logs.finalization_step_completed`,
+  `work_logs.record_expired_pending`, `work_logs.period_finalized`, `work_logs.period_reopened`
+- Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
+  `work_logs.transition_baseline_corrected`
+- Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
+
+Legacy or migration only: `work_logs.self_approval_undone`,
+`work_logs.self_approval_migrated`, `work_logs.self_approval_migration_reverted`,
+`work_logs.pending_assignment_migrated`, `work_logs.fiscal_cutoff_timezone_repaired`. Two names are only
+read, never written: `work_logs.pending_owner_migrated` and `work_logs.record_self_approved` (its branch
+in `save_record` cannot be reached).
+
+Names such as `approval_decision_failed` passed to `safe_failure_response` are log messages, not audit
+events.
