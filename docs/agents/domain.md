@@ -133,7 +133,8 @@ Endorsements, evidence and seats must not change any of these numbers.
 - Every save creates a series that holds the note, even for one date. A series is deleted with its last
   occurrence (`delete_empty_series`).
 - Planner writes lock the employee's membership row first (`lock_planner`), so two saves for the same
-  date cannot collide.
+  date cannot collide. The purge locks the company's memberships first too, ordered by user and
+  membership. Never lock intentions before their membership: finalization would deadlock.
 
 ## Plan coverage
 
