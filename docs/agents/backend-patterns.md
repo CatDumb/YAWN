@@ -61,6 +61,7 @@ Paths are under `backend/`. Copy the named example.
 | Missing or stale version, duplicate date | `RuntimeError` or a view check | `409 {"detail": ...}` |
 | Wrong role on a read | `ValidationError` from `role_membership` | `403` |
 | Outside scope | none | `404`, or `400` on approval decisions |
+| Approve or reject after the claim was decided | `RuntimeError` | `409` |
 | Unexpected failure | anything | `503` through `safe_failure_response` |
 
 - Use `error.messages[0]`, not `str(error)`.

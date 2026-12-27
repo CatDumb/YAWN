@@ -50,7 +50,7 @@ Modules in `apps/work_logs`:
   `/api/v1/auth/csrf/`, and always sends `credentials: "include"`.
 - `apiFetch` leaves `Content-Type` unset for a `FormData` body, so it can already send uploads.
 - Frontend and API are different origins. CORS uses `DJANGO_CORS_ALLOWED_ORIGINS`, CSRF uses
-  `DJANGO_CSRF_TRUSTED_ORIGINS`. No response headers are exposed to scripts (see pitfalls).
+  `DJANGO_CSRF_TRUSTED_ORIGINS`. Scripts can read only the headers in `CORS_EXPOSE_HEADERS`.
 - Public views opt out explicitly with `authentication_classes = []` and
   `permission_classes = [AllowAny]`. `OTPVerifyView` adds `csrf_protect`.
 
@@ -86,14 +86,17 @@ the membership ID.
 | --- | --- |
 | `config.settings.base` | Shared. Reads `.env` only when `DJANGO_READ_DOT_ENV_FILE=true`. |
 | `config.settings.development` | Local and Compose. PostgreSQL, console email, public API docs. |
-| `config.settings.test` | Default for pytest. In-memory SQLite, in-memory email. |
+| `config.settings.test` | Default for pytest. In-memory SQLite, or `TEST_DATABASE_URL`. In-memory email. |
 | `config.settings.e2e` | Playwright. File SQLite in `backend/.e2e`, file email, fixed `WIO_FIXED_NOW`. |
 | `config.settings.production` | Fails at startup on a weak secret, missing hosts, or invalid SMTP or app URL. |
 
 ## Scheduled work
 
-The Compose `cleanup` service runs `purge_expired_otps` and `clearsessions` once a day. Nothing in the
-repository schedules `advance_fiscal_periods`, `finalize_fiscal_period` or `notify_planner_purge`.
+The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions` and `run_fiscal_jobs` once a
+day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
+sends the Planner purge notice once per period, and finalizes periods past their cutoff, but never a
+reopened one. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
+manual use.
 There is no task queue; email is sent inside the web request.
 
 ## Not built yet

@@ -101,9 +101,20 @@ Local tests use SQLite. CI sets `DJANGO_SETTINGS_MODULE=config.settings.developm
 `DATABASE_URL`, and the environment variable wins over `pyproject.toml`, so CI tests run on PostgreSQL.
 The suite was run on PostgreSQL 17 too: 227 passed in about 22 seconds.
 
-To repeat it, set `DATABASE_URL`, `DJANGO_SETTINGS_MODULE=config.settings.development` and
-`DJANGO_SECRET_KEY`, then run pytest. If those variables are already set in your shell, a "local"
-run is not using SQLite.
+To repeat it, give the test settings a server where the user may create databases:
+
+```sh
+TEST_DATABASE_URL=postgresql://yawn_test:yawn_test@127.0.0.1:55432/my_branch \
+  uv run pytest -p no:cacheprovider --no-cov
+```
+
+Django creates `test_my_branch` and drops it afterwards. Use a name of your own, because parallel runs
+with one name collide. If `TEST_DATABASE_URL` or `DJANGO_SETTINGS_MODULE` is already set in your shell,
+a "local" run is not using SQLite.
+
+`tests/test_postgres_concurrency.py` sends two real requests at once: two decisions on one claim, and two
+submissions for one date. SQLite skips these tests. To run only them, add the file name to the command
+above. Copy its `race` helper for new locking code.
 
 | Topic | Difference |
 | --- | --- |

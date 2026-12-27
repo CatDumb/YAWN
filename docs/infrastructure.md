@@ -42,7 +42,13 @@ or invalid. Compose reads root ignored `.env`, using console mail unless its SMT
 defaults in `.env.example`; `backend/.env` affects only direct Django processes. Recreate `backend`
 and `cleanup` after changing Compose mail values. Deploy the Compose stack with production settings
 and host secrets. Its `cleanup` service waits for database/backend health, then runs
-`purge_expired_otps --hours 24` and `clearsessions` every 24 hours.
+`purge_expired_otps --hours 24`, `clearsessions` and `run_fiscal_jobs` every 24 hours. Each runs even
+if another fails. A host that does not use Compose must schedule the same three commands daily.
+
+`run_fiscal_jobs` moves fiscal periods to the state their dates require, mails the Planner purge notice
+from 14 days before the cutoff, and finalizes periods past their cutoff: it expires open claims,
+freezes the ledgers and purges Planner data. Repeating it is safe. It skips periods that HR/admin
+reopened; run `python manage.py finalize_fiscal_period <id>` for those after the correction.
 
 Release test: submit public request, approve in Admin, receive approval email, open homepage,
 request Gmail OTP, verify frontend session, wait 60 seconds, resend, then confirm logout and login
