@@ -85,6 +85,7 @@ services:
         while true; do
         python manage.py purge_expired_otps --hours 24 || echo "Cleanup failed; retrying in 24 hours." >&2;
         python manage.py clearsessions || echo "Cleanup failed; retrying in 24 hours." >&2;
+        python manage.py purge_expired_evidence || echo "Evidence purge failed; retrying in 24 hours." >&2;
         python manage.py run_fiscal_jobs || echo "Fiscal jobs failed; retrying in 24 hours." >&2;
         sleep 86400; done
     depends_on:
