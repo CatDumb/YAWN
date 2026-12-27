@@ -211,6 +211,13 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": env("DJANGO_LOG_LEVEL", default="INFO")},
 }
 
+
+def drop_query_string(event, _hint):
+    """Query strings can carry the employee name a manager searched for."""
+    event.get("request", {}).pop("query_string", None)
+    return event
+
+
 SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     sentry_sdk.init(
@@ -220,6 +227,8 @@ if SENTRY_DSN:
         # Bodies and frame variables can carry OTP codes and notes.
         max_request_body_size="never",
         include_local_variables=False,
+        before_send=drop_query_string,
+        before_send_transaction=drop_query_string,
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
         environment=env("SENTRY_ENVIRONMENT", default="development"),
         release=env("DEPLOYMENT_VERSION", default=None),
