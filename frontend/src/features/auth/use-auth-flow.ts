@@ -13,7 +13,7 @@ import {
 } from "./api";
 import { isCurrentUser } from "./contracts";
 
-type AuthView ="access-request" | "access-confirmed" | "login";
+type AuthView = "access-request" | "access-confirmed" | "login";
 
 export const GENERIC_SIGNUP_MESSAGE = "Your access request is pending review.";
 const GENERIC_OTP_MESSAGE =
