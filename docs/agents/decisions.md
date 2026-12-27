@@ -17,10 +17,12 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
 
 - All work happens on the branch `feat/mvp-phases-3-6`. Never merge it or push to `main`: that
   triggers the staging workflow.
-- Only the lead agent commits and pushes. Commits follow Conventional Commits.
+- Builders commit only to their own worktree branch. Only the lead agent merges and pushes. Commits
+  follow Conventional Commits.
 - Never touch the owner's running `yawn-*` containers or the `yawn_postgres-data` volume.
 - Never tick a checklist item without a passing test or a named code reference.
-- Never weaken or delete a test to make a check pass.
+- Never weaken or delete a test to make a check pass. A test that pins behavior the audit proved wrong
+  may be corrected, and each case is listed under "Corrected tests".
 
 ## Lead decisions
 
@@ -33,6 +35,12 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
 | 2026-12-28 | Private images are streamed by an access-checked Django view, not by signed URLs as in `TECHSTACK.md`. | A signed URL can be forwarded, and views could not be audited per person. |
 | 2026-12-28 | Backend Sentry no longer sends request bodies or local variables. | They can carry OTP codes and notes. |
 | 2026-12-28 | Kept `ROADMAP.md` phase numbers although `phase_3_docs/overall.md` swaps Phases 5 and 6. | Both orders end at the same MVP. |
+| 2026-12-28 | Everyone needs another person's approval, managers and HR included. `docs/wio-approval-flow.md` is outdated; the code is right. Nobody may own the approval of their own claim. | HR could assign a manager to their own claim, which allowed self-approval. |
+| 2026-12-28 | The transition-balance form moves from Dashboard to Settings. | `overall.md` forbids forms on the Dashboard. |
+| 2026-12-28 | Correcting a rejected claim to In office re-checks eligibility. Correcting it to Not in office is always allowed. | The first submission already has this check; a later holiday made the two paths disagree. |
+| 2026-12-28 | Fiscal commands run daily from the Compose `cleanup` service and skip reopened periods. | Nothing ran them, so periods never activated or closed. |
+
+## Corrected tests
 
 ## Hand-test list for the owner
 

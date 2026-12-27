@@ -1,8 +1,9 @@
 import { defineConfig } from "@playwright/test";
 import path from "node:path";
 
-const frontendUrl = "http://127.0.0.1:3100";
-// Windows can reserve 8100 while Docker Desktop runs; override it there.
+// Override ports to run worktrees side by side, or when Windows has reserved 8100.
+const frontendPort = process.env.E2E_FRONTEND_PORT ?? "3100";
+const frontendUrl = `http://127.0.0.1:${frontendPort}`;
 const backendPort = process.env.E2E_BACKEND_PORT ?? "8100";
 const backendUrl = `http://127.0.0.1:${backendPort}`;
 
@@ -32,7 +33,7 @@ export default defineConfig({
       url: `${backendUrl}/ready/`,
     },
     {
-      command: "npm run dev -- --hostname 127.0.0.1 --port 3100",
+      command: `npm run dev -- --hostname 127.0.0.1 --port ${frontendPort}`,
       env: {
         ...process.env,
         NEXT_PUBLIC_API_URL: backendUrl,
