@@ -18,6 +18,13 @@ from apps.work_logs.services import company_today, eligibility_reasons
 logger = logging.getLogger("wio.seating")
 BOOKING_DAYS_AHEAD = 14
 PLAN_DIRECTORY = "floor-plans"
+# Codes, so that the seat page can show the reason in the user's language.
+REASON_CODES = {
+    "Weekend": "weekend",
+    "Public holiday": "holiday",
+    "Approved leave": "leave",
+    "Approved remote-work exception": "remote_work",
+}
 
 
 class SeatConflictError(RuntimeError):
@@ -139,7 +146,11 @@ def seat_map(*, employee, date, floor_id=None):
         "first_date": first,
         "last_date": last,
         "is_past": date < first,
-        "ineligible_reasons": eligibility_reasons(employee, date) if date >= first else [],
+        "ineligible_reasons": [
+            REASON_CODES.get(reason, reason) for reason in eligibility_reasons(employee, date)
+        ]
+        if date >= first
+        else [],
         "floors": floors,
         "floor": floor,
         "seats": seats,

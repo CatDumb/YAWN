@@ -15,7 +15,7 @@ from apps.accounts.models import Company, CompanyMembership, User
 from apps.audit.models import AuditEvent
 from apps.seating import services
 from apps.seating.models import Floor, Seat, SeatBooking
-from apps.work_logs.models import ApprovedLeave, BaseLocation, CompanyHoliday
+from apps.work_logs.models import ApprovedLeave, BaseLocation, CompanyHoliday, RemoteWorkException
 
 # The frozen company date is Friday 2026-07-24.
 TODAY = "2026-07-24"
@@ -176,6 +176,20 @@ def test_booking_window_uses_company_date(world, day, status):
     assert SeatBooking.objects.count() == (status == 200)
 
 
+def test_every_eligibility_reason_has_a_code(world):
+    span = {"effective_from": date(2026, 7, 27), "effective_to": date(2026, 7, 28)}
+    ApprovedLeave.objects.create(employee=world.ann, **span)
+    RemoteWorkException.objects.create(employee=world.ann, **span)
+    CompanyHoliday.objects.create(company=world.company, date=date(2026, 7, 28), name="Day")
+    for day, expected in {
+        "2026-07-25": ["weekend"],
+        "2026-07-27": ["leave", "remote_work"],
+        "2026-07-28": ["holiday"],
+    }.items():
+        data = world.ann.client.get(MAP, {"date": day}).json()
+        assert data["ineligible_reasons"] == expected
+
+
 def test_holiday_and_leave_block_booking_but_not_release(world):
     book(world.ann, world.a1)
     booking = SeatBooking.objects.get()
@@ -185,9 +199,7 @@ def test_holiday_and_leave_block_booking_but_not_release(world):
     )
     assert book(world.ann, world.a1, "2026-07-28").status_code == 400
     assert book(world.ann, world.a2).status_code == 400
-    assert world.ann.client.get(MAP, {"date": MONDAY}).json()["ineligible_reasons"] == [
-        "Approved leave"
-    ]
+    assert world.ann.client.get(MAP, {"date": MONDAY}).json()["ineligible_reasons"] == ["leave"]
     assert send(world.ann, "delete", f"{BOOKINGS}{booking.pk}/").status_code == 204
     assert not SeatBooking.objects.exists()
     event = AuditEvent.objects.get(event_type="seating.booking_released")
