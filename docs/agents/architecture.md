@@ -94,7 +94,8 @@ the membership ID.
 
 The Compose `cleanup` service runs `purge_expired_otps` and `clearsessions` once a day. Nothing in the
 repository schedules `advance_fiscal_periods`, `finalize_fiscal_period` or `notify_planner_purge`.
-There is no task queue; email is sent inside the web request.
+There is no task queue; email is sent inside the web request. Sign-in, approval and rejection emails use the saved
+language, or English and Vietnamese together when the person has no `UserPreference` row.
 
 ## Not built yet
 
