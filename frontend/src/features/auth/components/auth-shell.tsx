@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { messagesFor, type Language } from "../../../lib/i18n";
 import {
-  applyPreference,
+  choosePreference,
   displayedPreference,
   useLanguage,
   useTheme,
@@ -45,7 +45,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
             <select
               className="select w-full"
               onChange={(event) =>
-                applyPreference({
+                choosePreference({
                   ...displayedPreference(),
                   language: event.target.value as Language,
                 })
@@ -61,7 +61,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
             <select
               className="select w-full"
               onChange={(event) =>
-                applyPreference({
+                choosePreference({
                   ...displayedPreference(),
                   theme: event.target.value as Theme,
                 })

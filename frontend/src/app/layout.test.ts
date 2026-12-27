@@ -14,7 +14,12 @@ describe("RootLayout", () => {
 
   describe("first-paint script", () => {
     const root = document.documentElement;
-    const run = (stored: string | null, browserLanguage = "en-US") => {
+    const run = (
+      stored: string | null,
+      browserLanguage = "en-US",
+      path = "/dashboard",
+    ) => {
+      window.history.replaceState(null, "", path);
       delete root.dataset.theme;
       root.lang = "en";
       localStorage.clear();
@@ -30,6 +35,15 @@ describe("RootLayout", () => {
       expect(root.dataset.theme).toBe("yawn-dark");
       expect(root.lang).toBe("vi");
       expect(root.dataset.reducedMotion).toBe("reduce");
+    });
+
+    it("shows only a visitor's own choice on the sign-in page", () => {
+      run('{"theme":"dark","language":"vi"}', "en-US", "/");
+      expect(root.dataset.theme).toBeUndefined();
+      expect(root.lang).toBe("en");
+      run('{"theme":"dark","language":"vi","chosen":true}', "en-US", "/");
+      expect(root.dataset.theme).toBe("yawn-dark");
+      expect(root.lang).toBe("vi");
     });
 
     it("follows the system theme and hints at the browser language", () => {

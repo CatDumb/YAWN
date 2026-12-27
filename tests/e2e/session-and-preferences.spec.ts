@@ -6,14 +6,17 @@ import { expect, test, type Page } from "@playwright/test";
 const email = "e2e.vietnamese@example.com";
 const mailDirectory = path.resolve(__dirname, "../../backend/.e2e/mail");
 
-async function codes(): Promise<string[]> {
+async function codes(recipient = email): Promise<string[]> {
   const files = (await readdir(mailDirectory)).sort();
   const messages = await Promise.all(
     files.map((file) => readFile(path.join(mailDirectory, file), "utf8")),
   );
   return messages
-    .filter((message) => message.includes(email))
-    .flatMap((message) => message.match(/của bạn là (\d{6})/)?.[1] ?? []);
+    .filter((message) => message.includes(recipient))
+    .flatMap(
+      (message) =>
+        message.match(/(?:của bạn là|sign-in code is) (\d{6})/)?.[1] ?? [],
+    );
 }
 
 async function signInInVietnamese(page: Page) {
@@ -93,6 +96,38 @@ test("a session that expires during use returns to sign-in", async ({
   await page.getByRole("button", { name: "Lưu bản nháp" }).click();
   await expect(page).toHaveURL("/");
   await expect(
-    page.getByRole("button", { name: "Yêu cầu truy cập", exact: true }),
+    page.getByRole("button", { name: "Request access", exact: true }),
   ).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+});
+
+test("the next person on a shared computer inherits nothing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Language").selectOption("vi");
+  await signInInVietnamese(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "yawn-dark");
+  await page.getByRole("button", { name: /^Trình đơn tài khoản/ }).click();
+  await page.getByRole("button", { name: "Đăng xuất" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+
+  const employee = "e2e.employee@example.com";
+  const saved: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") saved.push(request.url());
+  });
+  const before = (await codes(employee)).length;
+  await page.getByRole("button", { name: "Already approved? Sign in" }).click();
+  await page.getByLabel("Email").fill(employee);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect
+    .poll(async () => (await codes(employee)).length)
+    .toBe(before + 1);
+  await page.getByLabel("Six-digit code").fill((await codes(employee)).at(-1)!);
+  await page.getByRole("button", { name: "Verify code" }).click();
+  await expect(page.getByRole("link", { name: "Reports" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  expect(saved).toEqual([]);
 });
