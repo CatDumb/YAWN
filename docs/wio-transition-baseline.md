@@ -4,7 +4,7 @@ Use this one-time, employee-entered carry-forward when moving from another WIO s
 
 ## Employee workflow
 
-On Dashboard, choose **Bring your previous WIO balance** and enter:
+On Settings, find **Bring your previous WIO balance** and enter:
 
 - a completed legacy cutoff month;
 - legacy target days; and

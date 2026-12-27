@@ -30,7 +30,7 @@ function previousMonth() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
+export function TransitionBaselineCard() {
   const language = languageFromDocument();
   const copy = messagesFor(language).dashboard;
   const common = messagesFor(language).common;
@@ -38,6 +38,7 @@ export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [cutoffMonth, setCutoffMonth] = useState(previousMonth);
   const [targetDays, setTargetDays] = useState("");
   const [achievedDays, setAchievedDays] = useState("0");
@@ -100,6 +101,7 @@ export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
     event.preventDefault();
     if (!window.confirm(copy.transitionConfirm)) return;
     setSaving(true);
+    setSaved(false);
     setError(null);
     try {
       const response = await apiFetch("/api/v1/transition-baseline/", {
@@ -114,7 +116,7 @@ export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
       if (!response.ok)
         throw await apiErrorFromResponse(response, copy.transitionSaveFailed);
       await load();
-      onSaved();
+      setSaved(true);
     } catch (saveError) {
       setError(userFacingError(saveError, copy.transitionSaveFailed));
     } finally {
@@ -129,6 +131,11 @@ export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
           <h2 className="card-title">{copy.transitionTitle}</h2>
           <p className="text-base-content/70 text-sm">{copy.transitionIntro}</p>
         </div>
+        {saved ? (
+          <div className="alert alert-success" role="status">
+            <span>{copy.transitionSaved}</span>
+          </div>
+        ) : null}
         {locked ? (
           <div className="alert alert-info" role="status">
             <span>

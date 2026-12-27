@@ -49,7 +49,7 @@ Paths are under `frontend/src/`.
   deadlines.
 - `npm run i18n:check` (`frontend/scripts/check-i18n.mjs`) fails when keys or parameters differ, or
   when it finds hard-coded text. The text scan covers only the folders in `phase3Roots`:
-  `app/(authenticated)`, `features/app-shell` and `features/work-in-office`. Add new feature folders to
+  `app/(authenticated)`, `features/app-shell`, `features/planner` and `features/work-in-office`. Add new feature folders to
   that list.
 - The scan is a pattern match. It can flag a class string with spaces that is not directly in
   `className`. `collapsedTooltipClass` in `app-shell.tsx` joins an array to avoid this.
@@ -71,7 +71,7 @@ Paths are under `frontend/src/`.
 - Errors use `role="alert"`. Status, loading and empty messages use `role="status"`.
 - Every input has a visible or `sr-only` label. Disclosure buttons set `aria-expanded` and
   `aria-controls`.
-- Meaning never depends on color alone. See the heatmap in `app/(authenticated)/dashboard/page.tsx`.
+- Meaning never depends on color alone. See `features/work-in-office/heatmap.ts`.
 - Set `type="button"` on every button that does not submit.
 - Reduced motion is handled in `globals.css`. Do not start animations from JavaScript.
 

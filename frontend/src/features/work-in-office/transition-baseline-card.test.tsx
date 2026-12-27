@@ -25,7 +25,7 @@ describe("TransitionBaselineCard", () => {
         baseline: null,
       }),
     );
-    render(<TransitionBaselineCard onSaved={vi.fn()} />);
+    render(<TransitionBaselineCard />);
 
     expect(
       await screen.findByRole("heading", {
@@ -58,7 +58,7 @@ describe("TransitionBaselineCard", () => {
         },
       }),
     );
-    render(<TransitionBaselineCard onSaved={vi.fn()} />);
+    render(<TransitionBaselineCard />);
 
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
