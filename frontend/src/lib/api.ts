@@ -46,6 +46,11 @@ function isOtpVerifyPath(path: string): boolean {
   return path.replace(/\/+$/, "").endsWith("/auth/otp/verify");
 }
 
+/** Absolute API address, for elements such as <img> that load by themselves. */
+export function apiUrl(path: string) {
+  return `${API_URL}${path}`;
+}
+
 export async function apiFetch(
   path: string,
   init: RequestInit = {},

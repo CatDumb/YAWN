@@ -17,6 +17,7 @@ import {
   messagesFor,
 } from "../../lib/i18n";
 import { ApiError, userFacingError } from "../../lib/errors";
+import { HeldSeat } from "../seating/held-seat";
 
 type Props = { record?: WorkInOfficeRecord; initialDate?: string };
 type DraftChoice = "in_office" | "not_in_office" | "";
@@ -285,6 +286,7 @@ export function RecordForm({ record, initialDate }: Props) {
             </p>
           ) : null}
         </label>
+        {workDate ? <HeldSeat date={workDate} /> : null}
         <label className="fieldset">
           <span className="fieldset-legend">{copy.workLocation}</span>
           <select

@@ -147,6 +147,8 @@ describe("AppShell navigation", () => {
       }),
     ).toBeVisible();
     expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Seats" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Seat setup" })).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: /Account menu for Drawer Manager/ }),

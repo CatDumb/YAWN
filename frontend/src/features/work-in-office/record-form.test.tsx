@@ -26,6 +26,10 @@ vi.mock("./api", () => ({
   WIO_EDITABLE_FIELDS: ["work_date", "location_choice", "note"],
 }));
 
+vi.mock("../seating/held-seat", () => ({
+  HeldSeat: ({ date }: { date: string }) => <p>{`held seat ${date}`}</p>,
+}));
+
 import { RecordForm } from "./record-form";
 
 describe("RecordForm", () => {
@@ -68,6 +72,15 @@ describe("RecordForm", () => {
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith("/work-in-office?saved=9"),
     );
+  });
+
+  it("shows the held seat for the chosen work date", async () => {
+    render(<RecordForm />);
+    expect(await screen.findByText("held seat 2026-07-23")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Work date"), {
+      target: { value: "2026-07-22" },
+    });
+    expect(screen.getByText("held seat 2026-07-22")).toBeVisible();
   });
 
   it("keeps form input on a stale conflict", async () => {
