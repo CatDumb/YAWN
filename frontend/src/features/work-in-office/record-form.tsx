@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import {
+  getWorkInOffice,
   getWorkInOfficeMetadata,
   listWorkInOffice,
   saveWorkInOffice,
@@ -19,7 +20,11 @@ import {
 } from "../../lib/i18n";
 import { ApiError, userFacingError } from "../../lib/errors";
 
-type Props = { record?: WorkInOfficeRecord; initialDate?: string };
+type Props = {
+  record?: WorkInOfficeRecord;
+  initialDate?: string;
+  onReloaded?: (record: WorkInOfficeRecord) => void;
+};
 type DraftChoice = "in_office" | "not_in_office" | "";
 
 const lockedStates = new Set([
@@ -29,59 +34,30 @@ const lockedStates = new Set([
   "expired_pending",
 ]);
 
-function keepConflictDraft(
-  recordId: number,
-  choice: DraftChoice,
-  note: string,
-) {
-  window.sessionStorage.setItem(
-    `wio-conflict-draft:${recordId}`,
-    JSON.stringify({ choice, note }),
-  );
-}
-
-function takeConflictDraft(record?: WorkInOfficeRecord): {
-  choice?: DraftChoice;
-  note?: string;
-} {
-  if (typeof window === "undefined" || !record) return {};
-  const key = `wio-conflict-draft:${record.id}`;
-  const savedDraft = window.sessionStorage.getItem(key);
-  if (!savedDraft || lockedStates.has(record.review_state)) return {};
-  try {
-    const parsed = JSON.parse(savedDraft) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const candidate = parsed as { choice?: unknown; note?: unknown };
-    return {
-      choice:
-        candidate.choice === "" ||
-        candidate.choice === "in_office" ||
-        candidate.choice === "not_in_office"
-          ? candidate.choice
-          : undefined,
-      note: typeof candidate.note === "string" ? candidate.note : undefined,
-    };
-  } catch {
-    return {};
-  } finally {
-    window.sessionStorage.removeItem(key);
-  }
-}
-
-export function RecordForm({ record, initialDate }: Props) {
+export function RecordForm({
+  record: initialRecord,
+  initialDate,
+  onReloaded,
+}: Props) {
   const language = languageFromDocument();
   const copy = messagesFor(language).workInOffice;
   const router = useRouter();
+  // Conflict input stays in memory only: browser storage would outlive the session.
+  const [reloaded, setReloaded] = useState<WorkInOfficeRecord | null>(null);
+  const [unapplied, setUnapplied] = useState<{
+    choice: DraftChoice;
+    note: string;
+  } | null>(null);
+  const record = reloaded ?? initialRecord;
   const [workDate, setWorkDate] = useState(
     record?.work_date ?? initialDate ?? "",
   );
   const [timezone, setTimezone] = useState<string | null>(null);
   const [dateReady, setDateReady] = useState(Boolean(record || initialDate));
-  const [conflictDraft] = useState(() => takeConflictDraft(record));
   const [choice, setChoice] = useState<DraftChoice>(
-    conflictDraft.choice ?? record?.location_choice ?? "",
+    record?.location_choice ?? "",
   );
-  const [note, setNote] = useState(conflictDraft.note ?? record?.note ?? "");
+  const [note, setNote] = useState(record?.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -153,7 +129,6 @@ export function RecordForm({ record, initialDate }: Props) {
             )
           : [];
       setIsConflict(conflict);
-      if (conflict && record) keepConflictDraft(record.id, choice, note);
       setFieldErrors(invalidFields);
       setError(
         invalidFields.length
@@ -166,22 +141,27 @@ export function RecordForm({ record, initialDate }: Props) {
   }
 
   async function reloadLatest() {
-    if (record) {
-      window.location.reload();
-      return;
-    }
     try {
-      const [existing] = await listWorkInOffice(
-        `?work_date=${workDate}`,
-        copy.loadRecordFailed,
-      );
-      if (!existing) {
-        setIsConflict(false);
+      const [latest] = record
+        ? [await getWorkInOffice(String(record.id), copy.loadRecordFailed)]
+        : await listWorkInOffice(
+            `?work_date=${workDate}`,
+            copy.loadRecordFailed,
+          );
+      setIsConflict(false);
+      if (!latest) {
         setError(copy.duplicateGone);
         return;
       }
-      keepConflictDraft(existing.id, choice, note);
-      router.push(`/work-in-office/${existing.id}`);
+      setError(null);
+      setReloaded(latest);
+      onReloaded?.(latest);
+      setWorkDate(latest.work_date);
+      if (lockedStates.has(latest.review_state)) {
+        setUnapplied({ choice, note });
+        setChoice(latest.location_choice ?? "");
+        setNote(latest.note);
+      }
     } catch (reason) {
       setError(userFacingError(reason, copy.loadRecordFailed));
     }
@@ -256,6 +236,43 @@ export function RecordForm({ record, initialDate }: Props) {
         {timezone ? (
           <div className="alert alert-info alert-soft" role="status">
             <span>{formatMessage(copy.deadlineTimezone, { timezone })}</span>
+          </div>
+        ) : null}
+        {reloaded && !locked ? (
+          <div className="alert alert-info alert-soft" role="status">
+            <div>
+              <p>{copy.conflictKept}</p>
+              {reloaded.note && reloaded.note !== note ? (
+                <p className="wrap-anywhere whitespace-pre-wrap">
+                  {formatMessage(copy.savedNote, { note: reloaded.note })}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {unapplied ? (
+          <div className="alert alert-warning" role="alert">
+            <div className="w-full space-y-2">
+              <p>{copy.conflictLocked}</p>
+              <label className="block">
+                <span className="font-semibold">{copy.unappliedInput}</span>
+                <textarea
+                  className="textarea text-base-content mt-1 w-full"
+                  readOnly
+                  rows={4}
+                  value={[
+                    unapplied.choice === "in_office"
+                      ? copy.inOffice
+                      : unapplied.choice === "not_in_office"
+                        ? copy.notInOffice
+                        : "",
+                    unapplied.note,
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
+                />
+              </label>
+            </div>
           </div>
         ) : null}
         {locked ? (

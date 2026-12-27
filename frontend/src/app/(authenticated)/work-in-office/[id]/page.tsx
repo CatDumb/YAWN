@@ -108,7 +108,10 @@ export default function WorkInOfficeDetailPage({
         ) : null}
         {record ? (
           <>
-            <RecordForm record={record} />
+            <RecordForm
+              onReloaded={(latest) => setRecord({ ...record, ...latest })}
+              record={record}
+            />
             {record.review_state === "draft" ? (
               <div className="mt-4 text-right">
                 <button

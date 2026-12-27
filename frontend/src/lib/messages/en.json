@@ -487,7 +487,11 @@
     "auditPreviousDeadline": "Previous correction deadline",
     "auditEmptyValue": "None",
     "loadingRecord": "Loading record",
-    "duplicateGone": "That record no longer exists. Submit again."
+    "duplicateGone": "That record no longer exists. Submit again.",
+    "conflictKept": "This is the latest saved record. Your unsaved input is kept below, and submitting it replaces the saved values.",
+    "savedNote": "Saved note: {note}",
+    "conflictLocked": "This record is locked, so your input was not applied. Copy it now if you need it; it disappears when you leave this page.",
+    "unappliedInput": "Your input that was not applied"
   },
   "reasons": {
     "weekend": "Weekend",

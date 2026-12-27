@@ -487,7 +487,11 @@
     "auditPreviousDeadline": "H\u1ea1n s\u1eeda tr\u01b0\u1edbc",
     "auditEmptyValue": "Kh\u00f4ng c\u00f3",
     "loadingRecord": "\u0110ang t\u1ea3i b\u1ea3n ghi",
-    "duplicateGone": "B\u1ea3n ghi \u0111\u00f3 kh\u00f4ng c\u00f2n t\u1ed3n t\u1ea1i. H\u00e3y g\u1eedi l\u1ea1i."
+    "duplicateGone": "B\u1ea3n ghi \u0111\u00f3 kh\u00f4ng c\u00f2n t\u1ed3n t\u1ea1i. H\u00e3y g\u1eedi l\u1ea1i.",
+    "conflictKept": "\u0110\u00e2y l\u00e0 b\u1ea3n ghi \u0111\u00e3 l\u01b0u m\u1edbi nh\u1ea5t. N\u1ed9i dung b\u1ea1n ch\u01b0a l\u01b0u \u0111\u01b0\u1ee3c gi\u1eef b\u00ean d\u01b0\u1edbi v\u00e0 s\u1ebd thay th\u1ebf gi\u00e1 tr\u1ecb \u0111\u00e3 l\u01b0u khi b\u1ea1n g\u1eedi.",
+    "savedNote": "Ghi ch\u00fa \u0111\u00e3 l\u01b0u: {note}",
+    "conflictLocked": "B\u1ea3n ghi n\u00e0y \u0111\u00e3 b\u1ecb kh\u00f3a n\u00ean n\u1ed9i dung c\u1ee7a b\u1ea1n ch\u01b0a \u0111\u01b0\u1ee3c \u00e1p d\u1ee5ng. H\u00e3y sao ch\u00e9p ngay n\u1ebfu c\u1ea7n; n\u1ed9i dung s\u1ebd m\u1ea5t khi b\u1ea1n r\u1eddi trang n\u00e0y.",
+    "unappliedInput": "N\u1ed9i dung c\u1ee7a b\u1ea1n ch\u01b0a \u0111\u01b0\u1ee3c \u00e1p d\u1ee5ng"
   },
   "reasons": {
     "weekend": "Cu\u1ed1i tu\u1ea7n",
