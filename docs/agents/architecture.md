@@ -15,9 +15,11 @@
 | `apps.accounts` | `User` (email login, no username), `Company`, `CompanyMembership`, `ManagerAssignment`, `AccessRequest`, `EmailOTPChallenge`, `UserPreference`, auth endpoints. |
 | `apps.work_logs` | WIO records, approvals, fiscal periods, policy rules, ratio, reports, planner, dashboard, profile. |
 | `apps.audit` | `AuditEvent` only. No views and no admin registration. |
+| `apps.endorsements` | `Endorsement`, colleague search, the colleague's answers, summaries for owner and manager. |
 
 `work_logs` imports `accounts` and `audit`. `accounts` refers to `work_logs.BaseLocation` by string.
-Keep that direction to avoid import cycles.
+Keep that direction to avoid import cycles. `endorsements` imports `work_logs`; the one call back, from
+`save_record` to `clear_tags`, is imported inside the function.
 
 Modules in `apps/work_logs`:
 
@@ -102,13 +104,12 @@ There is no task queue; email is sent inside the web request.
 ## Not built yet
 
 State at commit `54eb3ef`. Phase 4 to 6 work has started since, so check the code first. There was no
-endorsement, evidence, floor plan or seat code in `backend/apps`, `backend/config` or `frontend/src`.
+evidence, floor plan or seat code in `backend/apps`, `backend/config` or `frontend/src`.
 
 - Phase 4: no queue filters, no bulk actions, no manager-assignment API or frontend. `GET
   /api/v1/approvals/<id>/` returns the employee's note, but the approvals page never calls it, so a
   manager sees only "Note available".
-- Phase 5: no endorsement model, and no endpoint that lists colleagues. `ApprovalAssigneeView` lists
-  managers for HR only.
+- Phase 5: built, see `apps.endorsements` above.
 - Phase 6: no evidence or seat models. The groundwork was being added, uncommitted, when this was
   written: `apps/common/images.py` (`sanitize_image`), Pillow, `django-storages`, and a `private` entry
   in `STORAGES` (a local folder, or S3 when `WIO_PRIVATE_S3_BUCKET` is set). Use

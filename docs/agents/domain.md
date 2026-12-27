@@ -131,6 +131,25 @@ Endorsements, evidence and seats must not change any of these numbers.
 - Changes write no `AuditEvent`. Logs contain only an error class.
 - Finalization deletes them.
 
+## Endorsements
+
+`apps/endorsements`. One `Endorsement` per record and colleague, state `requested`, `endorsed` or
+`withdrawn`. All writes are in `services.py` and take the `lock_wio_period` lock first.
+
+- The owner tags up to 5 active colleagues on an in-office record in `draft`, `rejected`, `pending` or
+  `pending_assignment`, and may remove a tag only while it is `requested`.
+- The colleague may set `endorsed` or `withdrawn` at any time until the period stops accepting changes.
+  `withdrawn` straight from `requested` is a decline; the UI labels it so from the history.
+- `visible_requests` is the colleague's privacy boundary: no drafts, in-office only.
+  `EndorsementRequestSerializer` is everything they see: owner name, work date, "In office", their own
+  answer. The record's review state never shows.
+- `save_record` calls `clear_tags` when a draft is deleted or a record is saved as anything but
+  in-office. Any new path that does either must call it too.
+- Tags stay when a claim is approved, rejected, expired or reassigned, and when the owner or the
+  colleague is deactivated. The current approval owner reads them; HR has no view.
+- Colleague search never returns an email address. People who share a name also get their base
+  location, and only if that ties, the last letters of the part before "@".
+
 ## Audit events
 
 `AuditEvent` in `apps/audit/models.py` has `actor`, `event_type`, `target_type`, `target_id` and
@@ -164,6 +183,9 @@ Written by current code:
   `work_logs.planner_purge_notified` (also the marker that stops a second notice)
 - Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
   `work_logs.transition_baseline_corrected`
+- Endorsements: `endorsements.requested`, `endorsements.endorsed`, `endorsements.withdrawn`,
+  `endorsements.removed` (with `cause`). Their target is `endorsements.Endorsement`, not the record, so
+  they never appear in a record timeline. The endorsement API returns only state and time from them.
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
 
 Legacy or migration only: `work_logs.self_approval_undone`,
