@@ -28,6 +28,7 @@ def bootstrap() -> None:
     from django.core.management import call_command
 
     from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
+    from apps.work_logs.models import BaseLocation
 
     call_command("migrate", interactive=False, verbosity=0)
     company = Company.objects.create(
@@ -62,6 +63,18 @@ def bootstrap() -> None:
         manager=manager,
         effective_from=date(2026, 7, 29),
     )
+    # Seating journey. Separate people, so that other journeys keep their own state.
+    BaseLocation.objects.create(company=company, name="E2E Office", code="e2e-office")
+    for email, first_name, role in (
+        ("e2e.seat-hr@example.com", "Hana", CompanyMembership.Role.HR_ADMIN),
+        ("e2e.seat-one@example.com", "Ann", CompanyMembership.Role.EMPLOYEE),
+        ("e2e.seat-two@example.com", "Bob", CompanyMembership.Role.EMPLOYEE),
+    ):
+        CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(email=email, first_name=first_name, last_name="Seat"),
+        )
 
 
 if __name__ == "__main__":
