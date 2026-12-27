@@ -506,6 +506,9 @@ def test_compose_schedules_daily_otp_and_session_cleanup():
     assert "python manage.py clearsessions" in compose
     assert "Cleanup failed; retrying in 24 hours." in compose
     assert "sleep 86400" in compose
+    assert "python manage.py run_fiscal_jobs" in compose
+    cleanup_loop = compose.split("while true; do", 1)[1].split("sleep 86400", 1)[0]
+    assert "&&" not in cleanup_loop  # A failing command must not skip the next ones.
 
 
 def test_compose_bootstraps_configured_signup_company():

@@ -3,12 +3,16 @@ from datetime import date
 from io import StringIO
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
 
 from apps.work_logs.models import (
+    EmployeeBaseLocationAssignment,
+    EmployeeProjectAssignment,
     FinalizedLedgerRevision,
     FiscalPeriod,
+    ProjectBaseLocationAssignment,
     WioTransitionBaseline,
     WorkInOfficeRecord,
 )
@@ -250,9 +254,43 @@ def csv_response(report, *, start_date, end_date, language="en"):
     return response
 
 
+def _ledger_input_versions(*, employee, period, days, records):
+    """Identify the dated inputs behind a frozen ledger, without private content."""
+
+    def overlapping(queryset):
+        return queryset.filter(effective_from__lte=period.end_date).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=period.start_date)
+        )
+
+    def ids(queryset):
+        return list(queryset.order_by("pk").values_list("pk", flat=True))
+
+    assignments = overlapping(EmployeeProjectAssignment.objects.filter(employee=employee))
+    baseline = WioTransitionBaseline.objects.filter(employee=employee, period=period).first()
+    return {
+        "project_assignments": ids(assignments),
+        "employee_base_locations": ids(
+            overlapping(EmployeeBaseLocationAssignment.objects.filter(employee=employee))
+        ),
+        "project_base_locations": ids(
+            overlapping(
+                ProjectBaseLocationAssignment.objects.filter(
+                    project__in=assignments.values("project")
+                )
+            )
+        ),
+        "policy_rules": sorted({day.rule_version for day in days if day.rule_version}),
+        "record_versions": {str(record.pk): record.version for record in records},
+        "transition_baseline": (
+            {"id": baseline.pk, "version": baseline.version} if baseline else None
+        ),
+    }
+
+
 def freeze_period_ledgers(period):
     """Finalization step: freeze one complete, reproducible ledger per employee."""
-    employees = period.company.memberships.filter(is_active=True)
+    # Inactive members too: their report must still work if they are reactivated later.
+    employees = period.company.memberships.all()
     created = 0
     correction_token = period.reopened_at.isoformat() if period.reopened_at else None
     for employee in employees:
@@ -278,7 +316,15 @@ def freeze_period_ledgers(period):
             end_date=period.end_date,
             as_of_date=period.end_date,
         )
-        input_versions = {"frozen_at": timezone.now().isoformat()}
+        input_versions = {
+            "frozen_at": timezone.now().isoformat(),
+            **_ledger_input_versions(
+                employee=employee,
+                period=period,
+                days=result["days"],
+                records=records.values(),
+            ),
+        }
         if correction_token:
             input_versions["correction_reopened_at"] = correction_token
             if latest:
