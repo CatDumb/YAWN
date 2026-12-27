@@ -37,20 +37,25 @@ def selected_range(request, membership):
         raise ValidationError("Report dates must use ISO format YYYY-MM-DD.") from error
 
 
-def selectable_periods(company):
-    periods = FiscalPeriod.objects.filter(
-        company=company, start_date__lte=company_today(company)
-    ).select_related("company")
-    return [
-        {
-            "id": period.pk,
-            "name": period.name,
-            "state": period.derived_state,
-            "start_date": period.start_date,
-            "end_date": period.end_date,
-        }
-        for period in periods
-    ]
+def period_choices(company):
+    """Everything the client needs to offer another period, month or range."""
+    today = company_today(company)
+    periods = FiscalPeriod.objects.filter(company=company, start_date__lte=today).select_related(
+        "company"
+    )
+    return {
+        "company_date": today,
+        "periods": [
+            {
+                "id": period.pk,
+                "name": period.name,
+                "state": period.derived_state,
+                "start_date": period.start_date,
+                "end_date": period.end_date,
+            }
+            for period in periods
+        ],
+    }
 
 
 def error_detail(error):
@@ -76,11 +81,10 @@ class ReportView(APIView):
             report = report_for(employee=membership, start_date=start, end_date=end)
             remaining = remaining_eligible_days(membership, report["period"])
         except ValidationError as error:
-            # The period list lets the client offer another period when this one has no report.
             return Response(
                 {
                     "detail": error_detail(error),
-                    "periods": selectable_periods(membership.company),
+                    **period_choices(membership.company),
                 },
                 status=400,
             )
@@ -123,9 +127,8 @@ class ReportView(APIView):
                 "pending_count": report["pending_count"],
                 "pending_assignment_count": report["pending_assignment_count"],
                 "remaining_eligible_days": remaining,
-                "company_date": company_today(membership.company),
                 "timezone": membership.company.timezone,
-                "periods": selectable_periods(membership.company),
+                **period_choices(membership.company),
                 "period_id": report["period"].pk,
                 "period_state": report["period"].derived_state,
                 "reconciliation_cutoff": report["period"].reconciliation_cutoff,
