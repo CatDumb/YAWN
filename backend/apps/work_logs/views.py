@@ -2,7 +2,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
-from django.db.models import Case, Exists, IntegerField, OuterRef, Value, When
+from django.db.models import Case, IntegerField, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import (
@@ -19,6 +19,7 @@ from apps.audit.models import AuditEvent
 from apps.work_logs.approvals import (
     approve_record,
     assign_pending_record,
+    filter_claims,
     reject_scoped_record,
     role_membership,
     scoped_pending,
@@ -30,6 +31,7 @@ from apps.work_logs.serializers import (
     ApprovalDecisionAssignSerializer,
     ApprovalDecisionReasonSerializer,
     ApprovalDecisionRequestSerializer,
+    ApprovalFilterSerializer,
     ApprovalWorkInOfficeRecordDetailSerializer,
     ApprovalWorkInOfficeRecordSerializer,
     AuditEventSerializer,
@@ -52,7 +54,7 @@ APPROVAL_PAGE_PARAMETER = OpenApiParameter(
     type={"type": "integer", "minimum": 1},
     location=OpenApiParameter.QUERY,
 )
-OWNERSHIP_HAS_NEXT_HEADER = OpenApiParameter(
+HAS_NEXT_HEADER = OpenApiParameter(
     name="X-Has-Next",
     type=OpenApiTypes.BOOL,
     location=OpenApiParameter.HEADER,
@@ -69,17 +71,10 @@ def membership_for(user):
     return memberships[0]
 
 
-def ordered_approval_queue(manager):
-    reconciliation_period = FiscalPeriod.objects.filter(
-        company=manager.company,
-        state=FiscalPeriod.State.RECONCILIATION,
-        start_date__lte=OuterRef("work_date"),
-        end_date__gte=OuterRef("work_date"),
-    )
+def ordered_approval_queue(manager, **filters):
     return (
-        scoped_pending(manager)
+        filter_claims(scoped_pending(manager), company=manager.company, **filters)
         .select_related("employee__base_location", "employee__user")
-        .annotate(is_reconciliation=Exists(reconciliation_period))
         .order_by("-is_reconciliation", "submitted_at", "pk")
     )
 
@@ -389,7 +384,7 @@ class WorkInOfficeTimelineView(APIView):
 
 class ApprovalQueueView(APIView):
     @extend_schema(
-        parameters=[APPROVAL_PAGE_PARAMETER],
+        parameters=[APPROVAL_PAGE_PARAMETER, ApprovalFilterSerializer, HAS_NEXT_HEADER],
         responses=ApprovalWorkInOfficeRecordSerializer(many=True),
     )
     def get(self, request):
@@ -397,14 +392,20 @@ class ApprovalQueueView(APIView):
             manager = role_membership(request.user, CompanyMembership.Role.MANAGER, "manager")
         except DjangoValidationError as error:
             return Response({"detail": error.messages[0]}, status=403)
-        records = ordered_approval_queue(manager)
+        filters = ApprovalFilterSerializer(data=request.query_params)
+        filters.is_valid(raise_exception=True)
         try:
             page = positive_page_number(request.query_params.get("page"))
         except DjangoValidationError as error:
             return Response({"detail": error.messages[0]}, status=400)
         start = (page - 1) * 50
-        records = records[start : start + 50]
-        return Response(ApprovalWorkInOfficeRecordSerializer(records, many=True).data)
+        records = list(
+            ordered_approval_queue(manager, **filters.validated_data)[start : start + 51]
+        )
+        return Response(
+            ApprovalWorkInOfficeRecordSerializer(records[:50], many=True).data,
+            headers={"X-Has-Next": "true" if len(records) > 50 else "false"},
+        )
 
 
 class ApprovalDetailView(APIView):
@@ -423,7 +424,7 @@ class ApprovalDetailView(APIView):
 
 class ApprovalOwnershipQueueView(APIView):
     @extend_schema(
-        parameters=[APPROVAL_PAGE_PARAMETER, OWNERSHIP_HAS_NEXT_HEADER],
+        parameters=[APPROVAL_PAGE_PARAMETER, HAS_NEXT_HEADER],
         responses=ApprovalWorkInOfficeRecordSerializer(many=True),
     )
     def get(self, request):

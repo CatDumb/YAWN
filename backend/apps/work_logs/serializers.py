@@ -226,6 +226,114 @@ class ApprovalAssigneeSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
 
+class ApprovalFilterSerializer(serializers.Serializer):
+    search = serializers.CharField(
+        required=False, allow_blank=True, max_length=150, help_text="Employee name or email."
+    )
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+    reconciliation_only = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        start, end = attrs.get("start_date"), attrs.get("end_date")
+        if start and end and start > end:
+            raise serializers.ValidationError(
+                {"end_date": "End date must not be before start date."}
+            )
+        return attrs
+
+
+class DecisionHistoryFilterSerializer(ApprovalFilterSerializer):
+    outcome = serializers.ChoiceField(choices=["approved", "rejected"], required=False)
+
+
+class DecisionHistoryItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    employee_name = serializers.CharField()
+    employee_email = serializers.EmailField()
+    work_date = serializers.DateField()
+    outcome = serializers.ChoiceField(choices=["approved", "rejected"])
+    reason = serializers.CharField(allow_blank=True)
+    decided_at = serializers.DateTimeField()
+    ended_by = serializers.CharField(
+        allow_null=True, help_text="Event after which the decision no longer stands."
+    )
+
+
+class DecisionHistoryPageSerializer(serializers.Serializer):
+    results = DecisionHistoryItemSerializer(many=True)
+    next_page = serializers.IntegerField(allow_null=True)
+
+
+class ApprovalBatchItemSerializer(VersionRequestSerializer):
+    id = serializers.IntegerField(min_value=1)
+
+
+class ApprovalBatchRequestSerializer(serializers.Serializer):
+    items = ApprovalBatchItemSerializer(many=True, allow_empty=False, max_length=50)
+
+    def validate_items(self, items):
+        if len({item["id"] for item in items}) != len(items):
+            raise serializers.ValidationError("Each claim can appear only once.")
+        return items
+
+
+class ApprovalBatchResultSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=["approved", "changed", "refused", "failed"])
+    version = serializers.IntegerField(required=False)
+    detail = serializers.CharField(required=False)
+
+
+class ApprovalBatchResponseSerializer(serializers.Serializer):
+    results = ApprovalBatchResultSerializer(many=True)
+
+
+class ManagerAssignmentSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    manager_membership_id = serializers.IntegerField()
+    manager_name = serializers.CharField()
+    manager_available = serializers.BooleanField(
+        help_text="False when the manager was deactivated or lost the manager role."
+    )
+    effective_from = serializers.DateField()
+    effective_to = serializers.DateField(allow_null=True)
+
+
+class ManagerAssignmentRowSerializer(serializers.Serializer):
+    employee_membership_id = serializers.IntegerField()
+    name = serializers.CharField()
+    email = serializers.EmailField()
+    has_manager = serializers.BooleanField()
+    current = ManagerAssignmentSerializer(allow_null=True)
+    upcoming = ManagerAssignmentSerializer(many=True)
+
+
+class ManagerAssignmentPageSerializer(serializers.Serializer):
+    company_date = serializers.DateField()
+    without_manager_count = serializers.IntegerField()
+    results = ManagerAssignmentRowSerializer(many=True)
+    next_page = serializers.IntegerField(allow_null=True)
+
+
+class ManagerAssignmentCreateSerializer(serializers.Serializer):
+    employee_membership_id = serializers.IntegerField(min_value=1)
+    manager_membership_id = serializers.IntegerField(min_value=1)
+    effective_from = serializers.DateField()
+    replaces = serializers.IntegerField(
+        min_value=1,
+        allow_null=True,
+        help_text="Assignment the client saw in effect on that date, or null.",
+    )
+
+
+class ManagerAssignmentEndSerializer(serializers.Serializer):
+    effective_to = serializers.DateField()
+    previous_effective_to = serializers.DateField(
+        allow_null=True, help_text="End date the client saw."
+    )
+
+
 class ErrorDetailSerializer(serializers.Serializer):
     detail = serializers.CharField()
 

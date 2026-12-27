@@ -1,7 +1,8 @@
 """Two real transactions at once. SQLite ignores row locks, so these need PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from datetime import timedelta
+from threading import Barrier, local
 
 import pytest
 from django.db import connection
@@ -10,7 +11,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
 from apps.audit.models import AuditEvent
-from apps.work_logs import approvals, services
+from apps.work_logs import approvals, assignments, services
 from apps.work_logs.models import WorkInOfficeRecord
 
 pytestmark = [
@@ -36,23 +37,27 @@ def pair():
     return employee, manager
 
 
-def race(monkeypatch, module, user, requests):
+def answers(monkeypatch, module, user, requests, lock="lock_wio_period"):
     """Send all requests at once, each held at its first lock until every one has arrived."""
     barrier = Barrier(len(requests), timeout=20)
-    lock_wio_period = module.lock_wio_period
+    take_lock = getattr(module, lock)
+    thread = local()
 
     def lock_together(**kwargs):
-        barrier.wait()
-        return lock_wio_period(**kwargs)
+        if not getattr(thread, "released", False):
+            thread.released = True
+            barrier.wait()
+        return take_lock(**kwargs)
 
-    monkeypatch.setattr(module, "lock_wio_period", lock_together)
+    monkeypatch.setattr(module, lock, lock_together)
     clients = [Client() for _ in requests]
     for client in clients:
         client.force_login(user)
 
     def send(client, url, body):
         try:
-            return client.post(url, body, content_type="application/json").status_code
+            response = client.post(url, body, content_type="application/json")
+            return response.status_code, response.json()
         finally:
             connection.close()
 
@@ -62,6 +67,10 @@ def race(monkeypatch, module, user, requests):
             for client, request in zip(clients, requests, strict=True)
         ]
         return [future.result(timeout=60) for future in futures]
+
+
+def race(*args, **kwargs):
+    return [status for status, _ in answers(*args, **kwargs)]
 
 
 @pytest.mark.parametrize("second_action", ["approve", "reject"])
@@ -107,3 +116,80 @@ def test_two_submissions_for_one_date_create_one_record(monkeypatch, pair):
     assert record.note == ("one" if statuses[0] == 201 else "two")
     assert record.version == 1
     assert AuditEvent.objects.filter(event_type="work_logs.record_submitted").count() == 1
+
+
+def test_overlapping_batches_in_opposite_order_decide_each_claim_once(monkeypatch, pair):
+    employee, manager = pair
+    records = [
+        WorkInOfficeRecord.objects.create(
+            employee=employee,
+            work_date=timezone.localdate() - timedelta(days=offset),
+            location_choice="in_office",
+            review_state="pending",
+            approval_owner_snapshot={"membership_id": manager.pk},
+        )
+        for offset in range(20)
+    ]
+    items = [{"id": record.pk, "version": 1} for record in records]
+
+    replies = answers(
+        monkeypatch,
+        approvals,
+        manager.user,
+        [
+            ("/api/v1/approvals/batch-approve/", {"items": order})
+            for order in (items, items[::-1], items[10:] + items[:10])
+        ],
+    )
+
+    assert [status for status, _ in replies] == [200, 200, 200]
+    results = [result for _, body in replies for result in body["results"]]
+    outcomes = sorted(result["status"] for result in results)
+    assert outcomes == ["approved"] * 20 + ["changed"] * 40
+    assert set(WorkInOfficeRecord.objects.values_list("review_state", "version")) == {
+        ("approved", 2)
+    }
+    assert AuditEvent.objects.filter(event_type="work_logs.record_approved").count() == 20
+
+
+def test_two_reassignments_at_once_keep_one_successor(monkeypatch, pair):
+    employee, manager = pair
+    company = employee.company
+    others = [
+        CompanyMembership.objects.create(
+            user=User.objects.create_user(email=f"next-{number}@example.com"),
+            company=company,
+            role="manager",
+        )
+        for number in range(2)
+    ]
+    hr = CompanyMembership.objects.create(
+        user=User.objects.create_user(email="hr@example.com"), company=company, role="hr_admin"
+    )
+    current = ManagerAssignment.objects.get()
+    start = services.company_today(company) + timedelta(days=3)
+
+    statuses = race(
+        monkeypatch,
+        assignments,
+        hr.user,
+        [
+            (
+                "/api/v1/manager-assignments/",
+                {
+                    "employee_membership_id": employee.pk,
+                    "manager_membership_id": other.pk,
+                    "effective_from": str(start),
+                    "replaces": current.pk,
+                },
+            )
+            for other in others
+        ],
+        lock="_lock_scope",
+    )
+
+    assert sorted(statuses) == [201, 409]
+    current.refresh_from_db()
+    assert current.effective_to == start - timedelta(days=1)
+    successor = ManagerAssignment.objects.exclude(pk=current.pk).get()
+    assert successor.manager == others[statuses.index(201)]

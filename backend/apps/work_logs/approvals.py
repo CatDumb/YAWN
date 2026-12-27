@@ -5,9 +5,13 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import transaction
+from django.db.models import CharField, Exists, OuterRef, Subquery
+from django.db.models.functions import Cast
 
 from apps.accounts.models import CompanyMembership, User, UserPreference
 from apps.accounts.services import localized_email, saved_language
+from apps.audit.models import AuditEvent
+from apps.common.text import fold_text
 from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 from apps.work_logs.services import (
     audit_record,
@@ -17,6 +21,18 @@ from apps.work_logs.services import (
 )
 
 logger = logging.getLogger("wio.approvals")
+RECORD_TARGET = "work_logs.WorkInOfficeRecord"
+DECISION_EVENTS = {
+    "approved": "work_logs.record_approved",
+    "rejected": "work_logs.record_rejected",
+}
+# Events after which an earlier decision on the same record no longer stands.
+DECISION_ENDING_EVENTS = (
+    "work_logs.approval_undone",
+    "work_logs.approval_reversed_by_admin",
+    "work_logs.record_resubmitted",
+    "work_logs.record_rejection_corrected_not_in_office",
+)
 
 
 class RejectionEmailDeliveryError(Exception):
@@ -89,6 +105,71 @@ def scoped_pending(manager):
     return _owned_claims(manager).filter(review_state=WorkInOfficeRecord.ReviewState.PENDING)
 
 
+def _members_matching(company, search):
+    # shortcut: folds every name of the company in Python, store a folded column past ~10k members
+    wanted = fold_text(search)
+    people = CompanyMembership.objects.filter(company=company).values_list(
+        "pk", "user__first_name", "user__last_name", "user__email"
+    )
+    return [
+        pk
+        for pk, first_name, last_name, email in people
+        if wanted in fold_text(f"{first_name} {last_name}") or wanted in fold_text(email)
+    ]
+
+
+def filter_claims(
+    records, *, company, search="", start_date=None, end_date=None, reconciliation_only=False
+):
+    """Annotate ``is_reconciliation`` and apply the filters shared by queue and history."""
+    records = records.annotate(
+        is_reconciliation=Exists(
+            FiscalPeriod.objects.filter(
+                company=company,
+                state=FiscalPeriod.State.RECONCILIATION,
+                start_date__lte=OuterRef("work_date"),
+                end_date__gte=OuterRef("work_date"),
+            )
+        )
+    )
+    if search:
+        records = records.filter(employee__in=_members_matching(company, search))
+    if start_date:
+        records = records.filter(work_date__gte=start_date)
+    if end_date:
+        records = records.filter(work_date__lte=end_date)
+    if reconciliation_only:
+        records = records.filter(is_reconciliation=True)
+    return records
+
+
+def decision_events(manager, *, outcome=None, **filters):
+    """Decisions this manager made, newest first, whatever happened to the claim later."""
+    records = filter_claims(
+        WorkInOfficeRecord.objects.filter(employee__company=manager.company).exclude(
+            employee=manager
+        ),
+        company=manager.company,
+        **filters,
+    )
+    ended_by = AuditEvent.objects.filter(
+        target_type=RECORD_TARGET,
+        target_id=OuterRef("target_id"),
+        event_type__in=DECISION_ENDING_EVENTS,
+        pk__gt=OuterRef("pk"),
+    ).order_by("pk")
+    return (
+        AuditEvent.objects.filter(
+            actor=manager.user,
+            target_type=RECORD_TARGET,
+            event_type__in=[DECISION_EVENTS[outcome]] if outcome else DECISION_EVENTS.values(),
+            target_id__in=records.annotate(key=Cast("pk", CharField())).values("key"),
+        )
+        .annotate(ended_by=Subquery(ended_by.values("event_type")[:1]))
+        .order_by("-created_at", "-pk")
+    )
+
+
 def _locked_actor_scope(*, membership, role, label):
     User.objects.select_for_update().get(pk=membership.user_id)
     memberships = list(
@@ -157,6 +238,36 @@ def approve_record(*, manager, record_id, version):
     )
     audit_record(actor=manager.user, event_type="work_logs.record_approved", record=record)
     return record
+
+
+def approve_batch(*, manager, items):
+    """Approve each claim in its own transaction, so one failure leaves the others saved.
+
+    Locks never outlive one item, and items run in primary-key order, so overlapping batches
+    cannot wait for each other in a circle.
+    """
+    results = {}
+    for item in sorted(items, key=lambda item: item["id"]):
+        record_id = item["id"]
+        try:
+            record = approve_record(manager=manager, record_id=record_id, version=item["version"])
+        except RuntimeError:
+            result = {
+                "status": "changed",
+                "detail": "Claim changed. Reload latest state and retry.",
+            }
+        except ValidationError as error:
+            result = {"status": "refused", "detail": error.messages[0]}
+        except Exception as error:
+            logger.error("approval_batch_item_failed", extra={"error_class": type(error).__name__})
+            result = {
+                "status": "failed",
+                "detail": "Approval action is temporarily unavailable. Try again later.",
+            }
+        else:
+            result = {"status": "approved", "version": record.version}
+        results[record_id] = {"id": record_id, **result}
+    return [results[item["id"]] for item in items]
 
 
 @transaction.atomic
