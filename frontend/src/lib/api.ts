@@ -1,4 +1,5 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { API_URL } from "./api-url";
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 
 let csrfToken: string | undefined;
@@ -75,6 +76,10 @@ export async function apiFetch(
     csrfTokenRequest = undefined;
     void getCsrfToken().catch(() => undefined);
   }
+
+  // A role denial also returns 403, so AppShell checks the session before it redirects.
+  if (response.status === 401 || response.status === 403)
+    window.dispatchEvent(new Event("yawn:session-check"));
 
   return response;
 }

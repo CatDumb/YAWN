@@ -152,7 +152,9 @@ export function TransitionBaselineCard({ onSaved }: { onSaved: () => void }) {
                 type="month"
                 value={cutoffMonth}
               />
-              <p className="label">{copy.transitionCutoffHelp}</p>
+              <p className="label whitespace-normal">
+                {copy.transitionCutoffHelp}
+              </p>
             </fieldset>
             <div className="grid gap-4 sm:grid-cols-2">
               <fieldset className="fieldset">

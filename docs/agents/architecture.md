@@ -97,7 +97,8 @@ day. They are independent: one failure does not stop the others. `run_fiscal_job
 sends the Planner purge notice once per period, and finalizes periods past their cutoff, but never a
 reopened one. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
 manual use.
-There is no task queue; email is sent inside the web request.
+There is no task queue; email is sent inside the web request. Sign-in, approval and rejection emails
+use the saved language, or English and Vietnamese together when the person has no `UserPreference` row.
 
 ## Not built yet
 

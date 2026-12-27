@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import {
   getWorkInOfficeMetadata,
+  listWorkInOffice,
   saveWorkInOffice,
   undoSelfApproval,
   WIO_EDITABLE_FIELDS,
@@ -21,6 +22,24 @@ import { ApiError, userFacingError } from "../../lib/errors";
 type Props = { record?: WorkInOfficeRecord; initialDate?: string };
 type DraftChoice = "in_office" | "not_in_office" | "";
 
+const lockedStates = new Set([
+  "pending",
+  "pending_assignment",
+  "approved",
+  "expired_pending",
+]);
+
+function keepConflictDraft(
+  recordId: number,
+  choice: DraftChoice,
+  note: string,
+) {
+  window.sessionStorage.setItem(
+    `wio-conflict-draft:${recordId}`,
+    JSON.stringify({ choice, note }),
+  );
+}
+
 function takeConflictDraft(record?: WorkInOfficeRecord): {
   choice?: DraftChoice;
   note?: string;
@@ -28,7 +47,7 @@ function takeConflictDraft(record?: WorkInOfficeRecord): {
   if (typeof window === "undefined" || !record) return {};
   const key = `wio-conflict-draft:${record.id}`;
   const savedDraft = window.sessionStorage.getItem(key);
-  if (!savedDraft) return {};
+  if (!savedDraft || lockedStates.has(record.review_state)) return {};
   try {
     const parsed = JSON.parse(savedDraft) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -57,7 +76,7 @@ export function RecordForm({ record, initialDate }: Props) {
     record?.work_date ?? initialDate ?? "",
   );
   const [timezone, setTimezone] = useState<string | null>(null);
-  const hasAppliedServerDate = useRef(Boolean(record || initialDate));
+  const [dateReady, setDateReady] = useState(Boolean(record || initialDate));
   const [conflictDraft] = useState(() => takeConflictDraft(record));
   const [choice, setChoice] = useState<DraftChoice>(
     conflictDraft.choice ?? record?.location_choice ?? "",
@@ -74,19 +93,20 @@ export function RecordForm({ record, initialDate }: Props) {
   const [fieldErrors, setFieldErrors] = useState<WorkInOfficeEditableField[]>(
     [],
   );
-  const shouldApplyServerDate = !record;
+  const needsServerDate = !record && !initialDate;
 
   useEffect(() => {
     void getWorkInOfficeMetadata(copy.companyDateFailed)
       .then((metadata) => {
         setTimezone(metadata.timezone);
-        if (shouldApplyServerDate && !hasAppliedServerDate.current) {
-          setWorkDate(metadata.company_date);
-          hasAppliedServerDate.current = true;
-        }
+        if (needsServerDate) setWorkDate(metadata.company_date);
+        setDateReady(true);
       })
-      .catch(() => setError(copy.companyDateFailed));
-  }, [copy.companyDateFailed, shouldApplyServerDate]);
+      .catch(() => {
+        setError(copy.companyDateFailed);
+        setDateReady(true);
+      });
+  }, [copy.companyDateFailed, needsServerDate]);
 
   useEffect(() => {
     if (!error) return;
@@ -133,12 +153,7 @@ export function RecordForm({ record, initialDate }: Props) {
             )
           : [];
       setIsConflict(conflict);
-      if (conflict && record) {
-        window.sessionStorage.setItem(
-          `wio-conflict-draft:${record.id}`,
-          JSON.stringify({ choice, note }),
-        );
-      }
+      if (conflict && record) keepConflictDraft(record.id, choice, note);
       setFieldErrors(invalidFields);
       setError(
         invalidFields.length
@@ -147,6 +162,28 @@ export function RecordForm({ record, initialDate }: Props) {
       );
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function reloadLatest() {
+    if (record) {
+      window.location.reload();
+      return;
+    }
+    try {
+      const [existing] = await listWorkInOffice(
+        `?work_date=${workDate}`,
+        copy.loadRecordFailed,
+      );
+      if (!existing) {
+        setIsConflict(false);
+        setError(copy.duplicateGone);
+        return;
+      }
+      keepConflictDraft(existing.id, choice, note);
+      router.push(`/work-in-office/${existing.id}`);
+    } catch (reason) {
+      setError(userFacingError(reason, copy.loadRecordFailed));
     }
   }
 
@@ -172,12 +209,7 @@ export function RecordForm({ record, initialDate }: Props) {
     }
   }
 
-  const locked = new Set([
-    "pending",
-    "pending_assignment",
-    "approved",
-    "expired_pending",
-  ]).has(record?.review_state ?? "");
+  const locked = lockedStates.has(record?.review_state ?? "");
   const canSaveDraft = !record || record.review_state === "draft";
   const correctionDeadline =
     record?.correction_deadline && timezone
@@ -213,7 +245,7 @@ export function RecordForm({ record, initialDate }: Props) {
             {isConflict ? (
               <button
                 className="btn btn-sm"
-                onClick={() => window.location.reload()}
+                onClick={() => void reloadLatest()}
                 type="button"
               >
                 {copy.reloadLatest}
@@ -270,9 +302,7 @@ export function RecordForm({ record, initialDate }: Props) {
             }
             aria-invalid={fieldErrors.includes("work_date") ? true : undefined}
             className="input w-full"
-            disabled={
-              locked || record?.review_state === "rejected" || !workDate
-            }
+            disabled={Boolean(record) || !dateReady}
             onChange={(event) => setWorkDate(event.target.value)}
             required
             ref={workDateRef}

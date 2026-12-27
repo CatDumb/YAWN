@@ -1,16 +1,18 @@
+import { formatMessage } from "../../../lib/i18n";
 import { OTP_LENGTH, type AuthFlow } from "../use-auth-flow";
 
 import { AuthShell } from "./auth-shell";
 
 export function LoginView({ flow }: { flow: AuthFlow }) {
-  const { error, isSubmitting, login, notice, showAccessRequest } = flow;
+  const { copy, error, isSubmitting, login, notice, showAccessRequest } = flow;
+  const [beforeEmail, afterEmail] = copy.checkEmail.split("{email}");
 
   return (
     <AuthShell>
       <article className="card bg-base-200 shadow-sm">
         <div className="card-body gap-5 p-6 sm:p-8">
-          <h2 className="card-title">Sign in</h2>
-          <p className="text-base-content/70">Use your approved work email.</p>
+          <h2 className="card-title">{copy.signIn}</h2>
+          <p className="text-base-content/70">{copy.signInIntro}</p>
           {error ? (
             <div
               className="alert alert-error alert-vertical sm:alert-horizontal gap-2 text-sm"
@@ -35,12 +37,11 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
             >
               <div className="space-y-1 text-sm">
                 <p>
-                  Check <span className="font-semibold">{login.email}</span> for
-                  a sign-in code.
+                  {beforeEmail}
+                  <span className="font-semibold">{login.email}</span>
+                  {afterEmail}
                 </p>
-                <p className="text-base-content/70">
-                  Only approved accounts receive sign-in emails.
-                </p>
+                <p className="text-base-content/70">{copy.approvedOnly}</p>
               </div>
               <fieldset
                 aria-describedby={
@@ -49,7 +50,7 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
                 aria-invalid={login.otpError ? true : undefined}
                 className="fieldset"
               >
-                <legend className="fieldset-legend">Six-digit code</legend>
+                <legend className="fieldset-legend">{copy.codeLabel}</legend>
                 <label className="otp otp-lg w-full">
                   {Array.from({ length: OTP_LENGTH }, (_, index) => (
                     <span aria-hidden="true" key={index} />
@@ -59,7 +60,7 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
                       login.otpError ? "sign-in-otp-error" : undefined
                     }
                     aria-invalid={login.otpError ? true : undefined}
-                    aria-label="Six-digit code"
+                    aria-label={copy.codeLabel}
                     autoComplete="one-time-code"
                     inputMode="numeric"
                     maxLength={OTP_LENGTH}
@@ -83,8 +84,10 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
                 type="button"
               >
                 {login.resendSecondsRemaining > 0
-                  ? `Resend available in ${login.resendSecondsRemaining} seconds`
-                  : "Resend code"}
+                  ? formatMessage(copy.resendIn, {
+                      seconds: login.resendSecondsRemaining,
+                    })
+                  : copy.resend}
               </button>
               <div className="space-y-2">
                 <button
@@ -92,14 +95,14 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
                   disabled={isSubmitting}
                   type="submit"
                 >
-                  Verify code
+                  {copy.verify}
                 </button>
                 <button
                   className="btn btn-link self-start px-0"
                   onClick={login.showEmailEntry}
                   type="button"
                 >
-                  Use another email
+                  {copy.useAnotherEmail}
                 </button>
               </div>
             </form>
@@ -110,13 +113,13 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
               onSubmit={login.requestOtp}
             >
               <fieldset className="fieldset">
-                <legend className="fieldset-legend">Email</legend>
+                <legend className="fieldset-legend">{copy.email}</legend>
                 <input
-                  aria-label="Email"
+                  aria-label={copy.email}
                   className="input w-full"
                   inputMode="email"
                   name="email"
-                  placeholder="name@company.com"
+                  placeholder={copy.emailPlaceholder}
                   required
                   type="email"
                 />
@@ -127,14 +130,14 @@ export function LoginView({ flow }: { flow: AuthFlow }) {
                   disabled={isSubmitting}
                   type="submit"
                 >
-                  {isSubmitting ? "Sending code…" : "Send code"}
+                  {isSubmitting ? copy.sendingCode : copy.sendCode}
                 </button>
                 <button
                   className="btn btn-link self-start px-0"
                   onClick={showAccessRequest}
                   type="button"
                 >
-                  Request access
+                  {copy.requestAccess}
                 </button>
               </div>
             </form>

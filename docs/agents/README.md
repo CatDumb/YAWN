@@ -28,7 +28,7 @@ Backend paths are under `backend/`, frontend paths under `frontend/src/`.
 | Add an authenticated page | `app/(authenticated)/<route>/page.tsx`, `lib/messages/en.json`, `lib/messages/vi.json`, a page test. For a menu entry also `features/app-shell/app-shell.tsx` and its test. |
 | Add a feature folder in the frontend | `features/<name>/`, plus the `phase3Roots` list in `frontend/scripts/check-i18n.mjs`. |
 | Add a model with audit | `apps/<app>/models.py`, a new migration, a service that writes `AuditEvent`, `apps/<app>/admin.py`, `tests/`. |
-| Add a WIO audit event | `audit_record` in `apps/work_logs/services.py`, `auditActionLabel` in both `app/(authenticated)/work-in-office/[id]/page.tsx` and `app/(authenticated)/approvals/page.tsx`, both message files, [domain.md](domain.md). |
+| Add a WIO audit event | `audit_record` in `apps/work_logs/services.py`, `auditActionLabel` in `features/work-in-office/audit-labels.ts`, both message files, [domain.md](domain.md). |
 | Change WIO states or transitions | `apps/work_logs/models.py` (`WorkInOfficeRecord`), `services.py`, `approvals.py`, `ratio.py`, `reports.py`, the record types and state labels in the frontend. |
 | Extend the manager queue (Phase 4) | `apps/work_logs/approvals.py`, `ordered_approval_queue` and the `Approval*View` classes in `apps/work_logs/views.py`, `app/(authenticated)/approvals/page.tsx`. |
 | Administer manager assignments (Phase 4) | `ManagerAssignment` in `apps/accounts/models.py`, `ManagerAssignmentAdmin` in `apps/accounts/admin.py`, `effective_manager` in `apps/work_logs/services.py`. |

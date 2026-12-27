@@ -61,8 +61,8 @@ describe("AppShell navigation", () => {
       response: new Response(null, { status: 200 }),
       user: manager,
     });
-    state.apiFetch.mockResolvedValue(
-      new Response(JSON.stringify({ count: 3 }), { status: 200 }),
+    state.apiFetch.mockImplementation(
+      async () => new Response(JSON.stringify({ count: 3 }), { status: 200 }),
     );
     state.logout.mockResolvedValue(new Response(null, { status: 204 }));
   });

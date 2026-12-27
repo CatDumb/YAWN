@@ -7,6 +7,12 @@ const employeeEmail = "e2e.employee@example.com";
 const managerEmail = "e2e.manager@example.com";
 const mailDirectory = path.resolve(__dirname, "../../backend/.e2e/mail");
 
+function displayDate(value: string) {
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(
+    new Date(`${value}T00:00:00`),
+  );
+}
+
 async function messageNames(): Promise<Set<string>> {
   try {
     return new Set(await readdir(mailDirectory));
@@ -73,10 +79,10 @@ test("draft, submit, reject, correct, and duplicate WIO lifecycle", async ({
   await page.getByLabel(/^Note/).fill("Temporary draft");
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page).toHaveURL(/\/work-in-office\?saved=\d+/);
-  await page.getByRole("link", { name: /2026-07-28/ }).click();
+  await page.getByRole("link", { name: /Jul 28, 2026/ }).click();
   await page.getByRole("button", { name: "Delete draft" }).click();
   await expect(page).toHaveURL("/work-in-office");
-  await expect(page.getByText("2026-07-28")).toHaveCount(0);
+  await expect(page.getByText("Jul 28, 2026")).toHaveCount(0);
 
   await page.goto("/work-in-office/new");
   const workDateInput = page.getByLabel("Work date");
@@ -90,7 +96,9 @@ test("draft, submit, reject, correct, and duplicate WIO lifecycle", async ({
   await expect(page).toHaveURL(/\/work-in-office\?saved=\d+/);
   await expect(page.getByRole("status")).toContainText("Draft saved");
 
-  await page.getByRole("link", { name: new RegExp(workDate) }).click();
+  await page
+    .getByRole("link", { name: new RegExp(displayDate(workDate)) })
+    .click();
   await page.getByLabel(/^Note/).fill("Submitted badge evidence");
   await page.getByRole("button", { name: "Submit record" }).click();
   await expect(page).toHaveURL(/\/work-in-office\?saved=\d+/);
@@ -112,7 +120,9 @@ test("draft, submit, reject, correct, and duplicate WIO lifecycle", async ({
   await signOut(page);
   await signIn(page, employeeEmail);
   await page.goto("/work-in-office");
-  await page.getByRole("link", { name: new RegExp(workDate) }).click();
+  await page
+    .getByRole("link", { name: new RegExp(displayDate(workDate)) })
+    .click();
   await expect(
     page.getByText("Badge evidence needs correction", { exact: true }),
   ).toBeVisible();
