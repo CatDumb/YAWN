@@ -158,14 +158,10 @@ class FiscalPeriodAdmin(AuditedAdmin):
     list_display = ("name", "company", "start_date", "end_date", "reconciliation_cutoff", "state")
     list_filter = ("company", "state")
     actions = ("clone_selected_period", "reopen_for_correction")
+    started_readonly_fields = ("company", "start_date")
     # Finalization must expire, freeze and purge, so the state is never typed in by hand.
     readonly_fields = ("state", "reopened_at", "reopened_by")
-    final_readonly_fields = (
-        "company",
-        "start_date",
-        "end_date",
-        "reconciliation_cutoff",
-    )
+    final_readonly_fields = ("end_date", "reconciliation_cutoff")
 
     def has_delete_permission(self, request, obj=None):
         if obj is not None and obj.state != FiscalPeriod.State.UPCOMING:
@@ -185,8 +181,10 @@ class FiscalPeriodAdmin(AuditedAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = super().get_readonly_fields(request, obj)
+        if obj and obj.state != FiscalPeriod.State.UPCOMING:
+            readonly_fields = (*readonly_fields, *self.started_readonly_fields)
         if obj and obj.state == FiscalPeriod.State.FINAL:
-            return (*readonly_fields, *self.final_readonly_fields)
+            readonly_fields = (*readonly_fields, *self.final_readonly_fields)
         return readonly_fields
 
     def get_changeform_initial_data(self, request):
@@ -237,7 +235,6 @@ class FiscalPeriodAdmin(AuditedAdmin):
         )
 
 
-@admin.register(ProjectStatusRule)
 class EffectiveDatedAdmin(AuditedAdmin):
     list_display = ("__str__", "effective_from", "effective_to")
 
@@ -246,6 +243,31 @@ class EffectiveDatedAdmin(AuditedAdmin):
             super().delete_model(request, obj)
         except ValidationError as error:
             self.message_user(request, error.messages[0], messages.ERROR)
+
+
+@admin.register(ProjectStatusRule)
+class ProjectStatusRuleAdmin(EffectiveDatedAdmin):
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.effective_to is None:
+            return
+        next_day = obj.effective_to + timedelta(days=1)
+        has_successor = (
+            ProjectStatusRule.objects.filter(
+                company=obj.company,
+                assignment_status=obj.assignment_status,
+                effective_from__lte=next_day,
+            )
+            .exclude(effective_to__lt=next_day)
+            .exists()
+        )
+        if not has_successor:
+            self.message_user(
+                request,
+                f"No {obj.get_assignment_status_display()} rule covers {next_day}. Add the next "
+                "rule, or reports for later days will fail.",
+                messages.WARNING,
+            )
 
 
 @admin.register(EmployeeProjectAssignment, EmployeeBaseLocationAssignment)
@@ -516,6 +538,8 @@ class WorkInOfficeRecordAdmin(EmployeeScopedAdmin):
                 reverse_approved_record(record=record, actor=request.user, reason=reason)
             except ValidationError as error:
                 self.message_user(request, f"{record}: {error.messages[0]}", messages.ERROR)
+            except RuntimeError:
+                self.message_user(request, f"{record}: record changed.", messages.ERROR)
 
 
 class TransitionBaselineAdminForm(forms.ModelForm):
