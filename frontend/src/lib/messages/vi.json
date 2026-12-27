@@ -344,7 +344,6 @@
     "savedCount": "\u0110\u00e3 l\u01b0u {count} d\u1ef1 \u0111\u1ecbnh ri\u00eang. Ch\u00fang kh\u00f4ng \u0111\u1ed5i t\u00edn d\u1ee5ng \u0111\u00e3 x\u00e1c minh.",
     "loadIntentionsFailed": "Kh\u00f4ng th\u1ec3 t\u1ea3i d\u1ef1 \u0111\u1ecbnh ri\u00eang.",
     "coverageFailed": "Kh\u00f4ng th\u1ec3 t\u00ednh m\u1ee9c bao ph\u1ee7 k\u1ebf ho\u1ea1ch.",
-    "deleteChanged": "D\u1ef1 \u0111\u1ecbnh n\u00e0y \u0111\u00e3 thay \u0111\u1ed5i n\u00ean ch\u01b0a b\u1ecb x\u00f3a. H\u00e3y ki\u1ec3m tra r\u1ed3i th\u1eed l\u1ea1i.",
     "deleteScheduled": "\u0110\u00e3 g\u1ee1 d\u1ef1 \u0111\u1ecbnh. C\u00f3 th\u1ec3 ho\u00e0n t\u00e1c trong n\u0103m gi\u00e2y.",
     "deleteUndone": "\u0110\u00e3 ho\u00e0n t\u00e1c x\u00f3a.",
     "editChanged": "D\u1ef1 \u0111\u1ecbnh n\u00e0y \u0111\u00e3 thay \u0111\u1ed5i. H\u00e3y ch\u1ecdn l\u1ea1i ng\u00e0y \u0111\u00f3 \u0111\u1ec3 t\u1ea3i b\u1ea3n m\u1edbi nh\u1ea5t.",
@@ -374,7 +373,8 @@
     "noUpcomingIntentions": "Kh\u00f4ng c\u00f3 d\u1ef1 \u0111\u1ecbnh s\u1eafp t\u1edbi.",
     "deleted": "\u0110\u00e3 x\u00f3a d\u1ef1 \u0111\u1ecbnh.",
     "close": "\u0110\u00f3ng",
-    "deleteDay": "X\u00f3a ng\u00e0y n\u00e0y"
+    "deleteDay": "X\u00f3a ng\u00e0y n\u00e0y",
+    "deleteFailed": "{date}: ch\u01b0a x\u00f3a \u0111\u01b0\u1ee3c d\u1ef1 \u0111\u1ecbnh n\u00e0y. C\u00f3 th\u1ec3 d\u1ef1 \u0111\u1ecbnh \u0111\u00e3 thay \u0111\u1ed5i. H\u00e3y ki\u1ec3m tra r\u1ed3i th\u1eed l\u1ea1i."
   },
   "workInOffice": {
     "stateDraft": "B\u1ea3n nh\u00e1p",

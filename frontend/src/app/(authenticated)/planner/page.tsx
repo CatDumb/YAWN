@@ -21,9 +21,10 @@ import {
   formatDate,
   type HeatmapDay,
 } from "@/features/work-in-office/heatmap";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getCsrfToken } from "@/lib/api";
 import { responseDetail, userFacingError } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { useLatestRequest } from "@/lib/use-latest-request";
 
 type PreviewDay = {
   date: string;
@@ -88,13 +89,19 @@ function Planner() {
   const [projection, setProjection] = useState<Projection | null>(null);
   const [projectionError, setProjectionError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Intention | null>(null);
+  // Intentions whose delete is waiting or on its way to the server.
+  const [hiddenIds, setHiddenIds] = useState<number[]>([]);
+  const [failedDeletes, setFailedDeletes] = useState<Intention[]>([]);
   const unsentDelete = useRef<Intention | null>(null);
+  const sentDeletes = useRef<Promise<unknown>>(Promise.resolve());
+  const mounted = useRef(true);
+  const begin = useLatestRequest();
   const openOnLoad = useRef(requestedDate);
   const panelRef = useRef<HTMLElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
 
   const visibleIntentions = intentions.filter(
-    (item) => item.id !== pendingDelete?.id,
+    (item) => !hiddenIds.includes(item.id),
   );
   const upcoming = visibleIntentions.filter((item) => item.date >= today);
   const planByDate = new Map(
@@ -148,56 +155,55 @@ function Planner() {
         : null;
 
   const loadIntentions = useCallback(async () => {
+    const isLatest = begin("intentions");
     try {
       const response = await apiFetch("/api/v1/planner/");
       if (!response.ok)
         throw new Error(messagesFor(language).planner.loadIntentionsFailed);
       const saved = (await response.json()) as Intention[];
+      if (!isLatest()) return;
       setIntentions(saved);
       setIntentionsFailed(false);
       const requested = saved.find((item) => item.date === openOnLoad.current);
       if (requested) setEditing(requested);
       openOnLoad.current = "";
     } catch {
-      setIntentionsFailed(true);
+      if (isLatest()) setIntentionsFailed(true);
     }
-  }, [language]);
+  }, [begin, language]);
   const loadProjection = useCallback(async () => {
+    const isLatest = begin("projection");
+    const coverageFailed = messagesFor(language).planner.coverageFailed;
     try {
       const response = await apiFetch("/api/v1/planner/projection/");
-      if (!response.ok) {
-        setProjectionError(
-          await responseDetail(
-            response,
-            messagesFor(language).planner.coverageFailed,
-          ),
-        );
-        return;
-      }
-      setProjection((await response.json()) as Projection);
-      setProjectionError(null);
+      const error = response.ok
+        ? null
+        : await responseDetail(response, coverageFailed);
+      const loaded = response.ok
+        ? ((await response.json()) as Projection)
+        : null;
+      if (!isLatest()) return;
+      if (loaded) setProjection(loaded);
+      setProjectionError(error);
     } catch {
-      setProjectionError(messagesFor(language).planner.coverageFailed);
+      if (isLatest()) setProjectionError(coverageFailed);
     }
-  }, [language]);
-  const loadMonth = useCallback(
-    async (signal?: AbortSignal) => {
-      setMonthError(false);
-      try {
-        const response = await apiFetch(
-          `/api/v1/dashboard/heatmap/?year=${month.slice(0, 4)}&month=${month.slice(5)}`,
-          signal ? { signal } : undefined,
-        );
-        if (!response.ok)
-          throw new Error(messagesFor(language).planner.calendarFailed);
-        const loaded = (await response.json()) as HeatmapDay[];
-        if (!signal?.aborted) setMonthDays(loaded);
-      } catch {
-        if (!signal?.aborted) setMonthError(true);
-      }
-    },
-    [language, month],
-  );
+  }, [begin, language]);
+  const loadMonth = useCallback(async () => {
+    const isLatest = begin("month");
+    setMonthError(false);
+    try {
+      const response = await apiFetch(
+        `/api/v1/dashboard/heatmap/?year=${month.slice(0, 4)}&month=${month.slice(5)}`,
+      );
+      if (!response.ok)
+        throw new Error(messagesFor(language).planner.calendarFailed);
+      const loaded = (await response.json()) as HeatmapDay[];
+      if (isLatest()) setMonthDays(loaded);
+    } catch {
+      if (isLatest()) setMonthError(true);
+    }
+  }, [begin, language, month]);
   const loadCompanyDate = useCallback(async () => {
     setCompanyDateLoading(true);
     setCompanyDateError(null);
@@ -246,12 +252,8 @@ function Planner() {
   }, [loadCompanyDate]);
   useEffect(() => {
     if (!month) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => void loadMonth(controller.signal), 0);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
+    const timer = window.setTimeout(() => void loadMonth(), 0);
+    return () => window.clearTimeout(timer);
   }, [loadMonth, month]);
   useEffect(() => {
     void apiFetch("/api/v1/preferences/")
@@ -268,45 +270,50 @@ function Planner() {
       .catch(() => undefined);
   }, []);
 
-  const sendDelete = useCallback(async () => {
+  /** Send the delete that can still be undone, if there is one. */
+  const sendDelete = useCallback(() => {
     const intention = unsentDelete.current;
+    if (!intention) return;
     unsentDelete.current = null;
-    if (intention) {
-      const deleted = await deleteRequest(intention).then(
-        (response) => response.ok,
-        () => false,
-      );
-      setMessage({
-        text: deleted
-          ? messagesFor(language).planner.deleted
-          : messagesFor(language).planner.deleteChanged,
-        failed: !deleted,
-      });
-    }
-    await loadIntentions();
     // Undo is about to disappear, so keep the keyboard position on the page.
     if (document.activeElement === undoRef.current)
       panelRef.current?.focus({ preventScroll: true });
     setPendingDelete(null);
-    void loadProjection();
+    const finish = async () => {
+      const deleted = await deleteRequest(intention).then(
+        (response) => response.ok || response.status === 404,
+        () => false,
+      );
+      if (!mounted.current) return;
+      if (deleted) {
+        setIntentions((current) =>
+          current.filter((item) => item.id !== intention.id),
+        );
+        setMessage({
+          text: messagesFor(language).planner.deleted,
+          failed: false,
+        });
+      } else setFailedDeletes((current) => [...current, intention]);
+      setHiddenIds((current) => current.filter((id) => id !== intention.id));
+      void loadIntentions();
+      void loadProjection();
+    };
+    sentDeletes.current = Promise.all([sentDeletes.current, finish()]);
   }, [language, loadIntentions, loadProjection]);
   useEffect(() => {
     if (!pendingDelete) return;
-    const timer = window.setTimeout(() => void sendDelete(), 5_000);
+    const timer = window.setTimeout(sendDelete, 5_000);
     return () => window.clearTimeout(timer);
   }, [pendingDelete, sendDelete]);
   useEffect(() => {
-    const sendNow = () => {
-      const intention = unsentDelete.current;
-      unsentDelete.current = null;
-      if (intention) void deleteRequest(intention).catch(() => undefined);
-    };
-    window.addEventListener("pagehide", sendNow);
+    mounted.current = true;
+    window.addEventListener("pagehide", sendDelete);
     return () => {
-      window.removeEventListener("pagehide", sendNow);
-      sendNow();
+      mounted.current = false;
+      window.removeEventListener("pagehide", sendDelete);
+      sendDelete();
     };
-  }, []);
+  }, [sendDelete]);
 
   /** Send a change and report a failure. A pending delete goes first, so the server has it. */
   async function send(
@@ -315,8 +322,9 @@ function Planner() {
     body: unknown,
     failed: string,
   ) {
+    sendDelete();
+    await sentDeletes.current;
     setMessage(null);
-    if (unsentDelete.current) await sendDelete();
     try {
       const response = await apiFetch(path, {
         method,
@@ -405,18 +413,26 @@ function Planner() {
     void loadProjection();
   }
 
-  async function scheduleDelete(intention: Intention) {
-    if (unsentDelete.current) await sendDelete();
+  function scheduleDelete(intention: Intention) {
+    sendDelete();
     unsentDelete.current = intention;
+    // Leaving the page gives no time to fetch the token, so have it ready.
+    void getCsrfToken().catch(() => undefined);
     setPendingDelete(intention);
+    setHiddenIds((current) => [...current, intention.id]);
+    setFailedDeletes((current) =>
+      current.filter((item) => item.id !== intention.id),
+    );
     setMessage(null);
     setEditing(null);
   }
 
   function undoDelete() {
-    if (!unsentDelete.current) return;
+    const intention = unsentDelete.current;
+    if (!intention) return;
     unsentDelete.current = null;
     setPendingDelete(null);
+    setHiddenIds((current) => current.filter((id) => id !== intention.id));
     setMessage({ text: copy.deleteUndone, failed: false });
     panelRef.current?.focus();
   }
@@ -554,6 +570,27 @@ function Planner() {
           </div>
         </fieldset>
 
+        {failedDeletes.length ? (
+          <div className="alert alert-error" role="alert">
+            <ul>
+              {failedDeletes.map((item) => (
+                <li key={item.id}>
+                  {formatMessage(copy.deleteFailed, {
+                    date: formatDate(item.date),
+                  })}
+                </li>
+              ))}
+            </ul>
+            <button
+              className="btn btn-sm"
+              onClick={() => setFailedDeletes([])}
+              type="button"
+            >
+              {copy.close}
+            </button>
+          </div>
+        ) : null}
+
         {companyDateLoading ? (
           <div
             aria-label={copy.loadingCompanyDate}
@@ -621,7 +658,7 @@ function Planner() {
                     intention={editing}
                     key={`${editing.id}-${editing.version}`}
                     onCancel={closeEditor}
-                    onDelete={() => void scheduleDelete(editing)}
+                    onDelete={() => scheduleDelete(editing)}
                     onDeleteSeries={() => void deleteSeries(editing)}
                     onSave={(changes, scope) =>
                       void saveEdit(editing, changes, scope)
@@ -832,8 +869,7 @@ function Planner() {
                       <button
                         aria-describedby={`plan-${intention.id}`}
                         className="btn btn-ghost btn-sm"
-                        disabled={Boolean(pendingDelete)}
-                        onClick={() => void scheduleDelete(intention)}
+                        onClick={() => scheduleDelete(intention)}
                         type="button"
                       >
                         {copy.delete}

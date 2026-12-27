@@ -891,6 +891,35 @@ describe("Phase 3 page contracts", () => {
     retryCalls.forEach(([, init]) => expect(init?.signal).toBeUndefined());
   });
 
+  it("ignores a slow heatmap retry after the month changed", async () => {
+    const slowJuly = deferred<Response>();
+    let julyRequests = 0;
+    apiFetch.mockImplementation((url: string) => {
+      if (url.endsWith("heatmap/?year=2026&month=07")) {
+        julyRequests += 1;
+        return julyRequests === 1
+          ? Promise.resolve(response({}, 503))
+          : slowJuly.promise;
+      }
+      if (url.endsWith("heatmap/?year=2026&month=08"))
+        return Promise.resolve(
+          response([{ date: "2026-08-03", action: "plan" }]),
+        );
+      return Promise.resolve(responseFor(url));
+    });
+    render(<DashboardPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("link", { name: /Aug 3/ });
+    await act(async () =>
+      slowJuly.resolve(response([{ date: "2026-07-03", action: "plan" }])),
+    );
+
+    expect(screen.getByRole("link", { name: /Aug 3/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Jul 3/ })).toBeNull();
+  });
+
   it("localizes Monday-first heatmap headings in Vietnamese", async () => {
     document.documentElement.lang = "vi";
     render(<DashboardPage />);

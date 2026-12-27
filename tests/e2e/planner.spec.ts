@@ -164,3 +164,27 @@ test("planner delete survives leaving the page inside the undo window", async ({
   await expect.poll(() => deleted.length).toBe(1);
   expect(deleted[0]).toContain("/api/v1/planner/4/?version=1");
 });
+
+test("planner delete survives closing the page when the API is on another host", async ({
+  context,
+  page,
+}) => {
+  // The cookie of an API on its own host is not visible to this page.
+  await page.addInitScript(() =>
+    Object.defineProperty(document, "cookie", { get: () => "" }),
+  );
+  const deleted = await mockPlanner(page);
+  let deletedOnClose = 0;
+  context.on("request", (request) => {
+    if (request.method() === "DELETE") deletedOnClose += 1;
+  });
+  await page.goto("/planner");
+  const token = page.waitForResponse("**/api/v1/auth/csrf/");
+  await page.getByRole("button", { exact: true, name: "Delete" }).click();
+  await token;
+  expect(deleted).toEqual([]);
+
+  await page.goto("about:blank");
+
+  await expect.poll(() => deletedOnClose).toBe(1);
+});

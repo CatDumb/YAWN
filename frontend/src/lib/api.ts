@@ -13,7 +13,7 @@ function getCookie(name: string): string | undefined {
     ?.split("=")[1];
 }
 
-async function getCsrfToken(): Promise<string | undefined> {
+export async function getCsrfToken(): Promise<string | undefined> {
   const cookieToken = getCookie("csrftoken");
   if (cookieToken) return decodeURIComponent(cookieToken);
   if (csrfToken) return csrfToken;
