@@ -65,13 +65,14 @@ These are present now. Check whether they are still there before relying on this
 
 ## For Phase 6
 
-- `mvp-plan.md` calls the storage alias `evidence`; `decisions.md` and the settings call it `private`. Use
-  `private`.
 - `STORAGES["default"]` has no `MEDIA_ROOT`, so a file field without an explicit storage would write into
   the working directory (inferred).
-- The 90-day deadline must be cleared on every path that leaves a decided state: `undo_approval`,
-  `reverse_approved_record`, and a correction in `save_record`. `mvp-plan.md` names undo and
-  resubmission but not reversal by HR.
+- A new review state needs a line in `with_purge_after` (`apps/evidence/models.py`), or its images are kept
+  for ever. Any new write to an `expired_pending` record moves its deadline, because expiry has no
+  timestamp of its own and `updated_at` stands in.
+- Session authentication parses the request body for its CSRF check, before the view method runs. Refuse
+  a large body in `dispatch`, as `RecordEvidenceView` does.
+- DaisyUI turns a `figure` inside a `card` into a flex row.
 - Daily deletion has to go in the `cleanup` loop or another scheduler. Give it its own line ending in
   `|| echo ...`, so that one failure does not skip the rest.
 - Deleting a draft deletes the record row. A database cascade does not remove objects from storage, so

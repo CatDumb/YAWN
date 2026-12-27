@@ -17,6 +17,7 @@ import {
   messagesFor,
 } from "../../lib/i18n";
 import { ApiError, userFacingError } from "../../lib/errors";
+import { EvidenceEditor } from "../evidence/evidence-editor";
 
 type Props = { record?: WorkInOfficeRecord; initialDate?: string };
 type DraftChoice = "in_office" | "not_in_office" | "";
@@ -99,7 +100,7 @@ export function RecordForm({ record, initialDate }: Props) {
     else errorRef.current?.focus();
   }, [error, fieldErrors]);
 
-  async function save(mode: "draft" | "submit") {
+  async function save(mode: "draft" | "evidence" | "submit") {
     setError(null);
     setFieldErrors([]);
     setIsConflict(false);
@@ -110,14 +111,14 @@ export function RecordForm({ record, initialDate }: Props) {
           work_date: workDate,
           location_choice: choice || null,
           note,
-          save_as_draft: mode === "draft",
+          save_as_draft: mode !== "submit",
           version: record?.version,
         },
         record ? String(record.id) : undefined,
         copy.saveRecordFailed,
       );
       router.replace(
-        saved.approval_method === "self_approved"
+        saved.approval_method === "self_approved" || mode === "evidence"
           ? `/work-in-office/${saved.id}`
           : `/work-in-office?saved=${saved.id}`,
       );
@@ -344,6 +345,14 @@ export function RecordForm({ record, initialDate }: Props) {
               </p>
             ) : null}
           </label>
+        ) : null}
+        {choice === "in_office" ? (
+          <EvidenceEditor
+            onBusyChange={setIsSaving}
+            onSaveDraft={() => void save("evidence")}
+            recordId={record?.id}
+            saving={isSaving}
+          />
         ) : null}
         <div className="card-actions justify-between">
           {canSaveDraft ? (

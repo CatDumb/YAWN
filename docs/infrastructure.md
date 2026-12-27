@@ -35,15 +35,17 @@ Configure backend deployment secrets with Gmail SMTP values from YAWN's dedicate
 
 - Private S3-compatible bucket for evidence and floor plans: `WIO_PRIVATE_S3_BUCKET`, plus
   `WIO_PRIVATE_S3_ENDPOINT_URL`, `WIO_PRIVATE_S3_REGION`, `WIO_PRIVATE_S3_ACCESS_KEY_ID` and
-  `WIO_PRIVATE_S3_SECRET_ACCESS_KEY` as the provider needs. Block all public access on the bucket.
+  `WIO_PRIVATE_S3_SECRET_ACCESS_KEY` as the provider needs. Block all public access on the bucket, and keep versioning off
+  or expire old versions: a versioned bucket keeps photos that YAWN has deleted.
 
 Production fails startup if `WIO_PRIVATE_S3_BUCKET` is absent. It also fails if SMTP host, port, credentials, TLS, sender, or `WIO_APP_URL` is absent
 or invalid. Compose reads root ignored `.env`, using console mail unless its SMTP values replace the
 defaults in `.env.example`; `backend/.env` affects only direct Django processes. Recreate `backend`
 and `cleanup` after changing Compose mail values. Deploy the Compose stack with production settings
 and host secrets. Its `cleanup` service waits for database/backend health, then runs
-`purge_expired_otps --hours 24`, `clearsessions` and `run_fiscal_jobs` every 24 hours. Each runs even
-if another fails. A host that does not use Compose must schedule the same three commands daily.
+`purge_expired_otps --hours 24`, `clearsessions`, `purge_expired_evidence` and `run_fiscal_jobs` every 24
+hours. Each runs even
+if another fails. A host that does not use Compose must schedule the same four commands daily.
 
 `run_fiscal_jobs` moves fiscal periods to the state their dates require, mails the Planner purge notice
 from 14 days before the cutoff, and finalizes periods past their cutoff: it expires open claims,

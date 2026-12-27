@@ -62,6 +62,23 @@ def bootstrap() -> None:
         manager=manager,
         effective_from=date(2026, 7, 29),
     )
+    # The evidence journey has its own people, so its claims stay out of the other specs' queues.
+    evidence = {}
+    for name, role in (
+        ("photographer", CompanyMembership.Role.EMPLOYEE),
+        ("evidence-manager", CompanyMembership.Role.MANAGER),
+        ("evidence-colleague", CompanyMembership.Role.EMPLOYEE),
+    ):
+        evidence[name] = CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(email=f"e2e.{name}@example.com"),
+        )
+    ManagerAssignment.objects.create(
+        employee=evidence["photographer"],
+        manager=evidence["evidence-manager"],
+        effective_from=date(2026, 7, 29),
+    )
 
 
 if __name__ == "__main__":
