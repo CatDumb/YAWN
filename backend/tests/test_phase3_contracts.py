@@ -2616,6 +2616,9 @@ def test_report_dashboard_csv_and_frozen_revision_share_raw_denominator_fixture(
             "Review state",
             "Approval method",
             "Source",
+            "Assignment status",
+            "Rule version",
+            "Work location",
         ]
     )
     ledger_rows = csv_rows[header_index + 1 :]
