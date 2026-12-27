@@ -1598,7 +1598,7 @@ def test_rejection_email_uses_employee_language_and_omits_private_reason(db):
     )
 
     assert mail.outbox[0].subject == "Bản ghi làm việc tại văn phòng cần sửa"
-    assert f"ngày {today.isoformat()}" in mail.outbox[0].body
+    assert f"ngày {today:%d/%m/%Y}" in mail.outbox[0].body
     assert f"https://app.example.test/work-in-office/{record.pk}" in mail.outbox[0].body
     assert "Sensitive manager-only reason" not in mail.outbox[0].body
 
