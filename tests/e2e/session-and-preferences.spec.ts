@@ -7,7 +7,7 @@ const email = "e2e.vietnamese@example.com";
 const mailDirectory = path.resolve(__dirname, "../../backend/.e2e/mail");
 
 async function codes(recipient = email): Promise<string[]> {
-  const files = (await readdir(mailDirectory)).sort();
+  const files = await readdir(mailDirectory);
   const messages = await Promise.all(
     files.map((file) => readFile(path.join(mailDirectory, file), "utf8")),
   );
@@ -19,13 +19,20 @@ async function codes(recipient = email): Promise<string[]> {
     );
 }
 
+/** File names of mails sent in the same second do not sort by time, so compare with the earlier codes. */
+async function newCode(before: string[], recipient = email) {
+  const after = await codes(recipient);
+  for (const code of before) after.splice(after.indexOf(code), 1);
+  return after[0] ?? "";
+}
+
 async function signInInVietnamese(page: Page) {
-  const before = (await codes()).length;
+  const before = await codes();
   await page.getByRole("button", { name: "Đã được duyệt? Đăng nhập" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Gửi mã" }).click();
-  await expect.poll(async () => (await codes()).length).toBe(before + 1);
-  await page.getByLabel("Mã sáu chữ số").fill((await codes()).at(-1)!);
+  await expect.poll(() => newCode(before)).toMatch(/^\d{6}$/);
+  await page.getByLabel("Mã sáu chữ số").fill(await newCode(before));
   await page.getByRole("button", { name: "Xác minh mã" }).click();
   await expect(page).toHaveURL("/dashboard");
 }
@@ -118,14 +125,12 @@ test("the next person on a shared computer inherits nothing", async ({
   page.on("request", (request) => {
     if (request.method() === "PUT") saved.push(request.url());
   });
-  const before = (await codes(employee)).length;
+  const before = await codes(employee);
   await page.getByRole("button", { name: "Already approved? Sign in" }).click();
   await page.getByLabel("Email").fill(employee);
   await page.getByRole("button", { name: "Send code" }).click();
-  await expect
-    .poll(async () => (await codes(employee)).length)
-    .toBe(before + 1);
-  await page.getByLabel("Six-digit code").fill((await codes(employee)).at(-1)!);
+  await expect.poll(() => newCode(before, employee)).toMatch(/^\d{6}$/);
+  await page.getByLabel("Six-digit code").fill(await newCode(before, employee));
   await page.getByRole("button", { name: "Verify code" }).click();
   await expect(page.getByRole("link", { name: "Reports" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
