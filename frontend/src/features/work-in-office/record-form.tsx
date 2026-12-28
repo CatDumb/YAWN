@@ -414,14 +414,14 @@ export function RecordForm({
             onPhotoPendingChange={setIsPhotoPending}
             onSaveDraft={() => void save("evidence")}
             recordId={record?.id}
-            saving={isSaving}
+            saving={isSaving || !dateReady}
           />
         ) : null}
         <div className="card-actions justify-between">
           {canSaveDraft ? (
             <button
               className="btn btn-ghost"
-              disabled={isSaving || locked}
+              disabled={isSaving || locked || !dateReady}
               onClick={() => void save("draft")}
               type="button"
             >
@@ -432,7 +432,7 @@ export function RecordForm({
           )}
           <button
             className="btn btn-primary"
-            disabled={isSaving || locked || !choice}
+            disabled={isSaving || locked || !choice || !dateReady}
             type="submit"
           >
             {isSaving ? (

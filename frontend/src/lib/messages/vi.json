@@ -160,7 +160,9 @@
     "outcomeApproved": "Đã phê duyệt",
     "outcomeRejected": "Đã từ chối",
     "laterChange": "Thay đổi sau đó",
-    "noLaterChange": "Không có"
+    "noLaterChange": "Không có",
+    "supporting": "Minh chứng và xác nhận",
+    "noAccess": "Không xem được: yêu cầu này không còn thuộc về bạn."
   },
   "managerAssignments": {
     "eyebrow": "YAWN / Quản trị",
@@ -197,7 +199,8 @@
     "paginationLabel": "Các trang phân công quản lý",
     "pageLabel": "Trang {page}",
     "previousPage": "Trước",
-    "nextPage": "Tiếp"
+    "nextPage": "Tiếp",
+    "gapHint": "Từ {start} đến {end}, nhân viên này chưa có quản lý. Yêu cầu mới cho những ngày đó sẽ chờ HR."
   },
   "reports": {
     "eyebrow": "YAWN / Báo cáo",
@@ -597,7 +600,8 @@
     "conflictKept": "Đây là bản ghi đã lưu mới nhất. Nội dung bạn chưa lưu được giữ bên dưới và sẽ thay thế giá trị đã lưu khi bạn gửi.",
     "savedNote": "Ghi chú đã lưu: {note}",
     "conflictLocked": "Bản ghi này đã bị khóa nên nội dung của bạn chưa được áp dụng. Hãy sao chép ngay nếu cần; nội dung sẽ mất khi bạn rời trang này.",
-    "unappliedInput": "Nội dung của bạn chưa được áp dụng"
+    "unappliedInput": "Nội dung của bạn chưa được áp dụng",
+    "auditExpiredClaimRestored": "Đã khôi phục yêu cầu hết hạn"
   },
   "reasons": {
     "weekend": "Cuối tuần",

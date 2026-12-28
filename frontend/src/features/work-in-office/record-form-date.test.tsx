@@ -57,6 +57,27 @@ describe("RecordForm dates and conflicts", () => {
     expect(date).toBeEnabled();
   });
 
+  it("does not save before the company date is known", async () => {
+    let answer!: (metadata: object) => void;
+    api.getWorkInOfficeMetadata.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<RecordForm />);
+    fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
+      target: { value: "not_in_office" },
+    });
+    const buttons = ["Save draft", "Submit record"].map((name) =>
+      screen.getByRole("button", { name }),
+    );
+    for (const button of buttons) expect(button).toBeDisabled();
+
+    answer({ company_date: "2026-07-23", timezone: "Asia/Ho_Chi_Minh" });
+    await waitFor(() => expect(buttons[0]).toBeEnabled());
+    expect(buttons[1]).toBeEnabled();
+  });
+
   it("lets the user enter a date when the company date cannot load", async () => {
     api.getWorkInOfficeMetadata.mockRejectedValue(new Error("offline"));
     render(<RecordForm />);

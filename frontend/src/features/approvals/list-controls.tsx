@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { formatMessage, messagesFor } from "../../lib/i18n";
 import type { FilterName, FilterValues } from "./query-state";
@@ -89,7 +89,6 @@ export function ApprovalViews({
   );
 }
 
-/** Uncontrolled on purpose: the parent sets a key from the address to refill it. */
 export function ClaimFilters({
   copy,
   filters,
@@ -101,7 +100,14 @@ export function ClaimFilters({
   onApply: (filters: FilterValues) => void;
   withOutcome?: boolean;
 }) {
-  const [rangeError, setRangeError] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const applied = new URLSearchParams(filters).toString();
+  const [errorAt, setErrorAt] = useState<string | null>(null);
+  const rangeError = errorAt === applied;
+
+  // Refill from the address, also after back. Remounting instead would lose keyboard focus.
+  useEffect(() => formRef.current?.reset(), [applied]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,7 +119,7 @@ export function ClaimFilters({
     const reversed = Boolean(
       next.start_date && next.end_date && next.start_date > next.end_date,
     );
-    setRangeError(reversed);
+    setErrorAt(reversed ? applied : null);
     if (reversed)
       event.currentTarget
         .querySelector<HTMLInputElement>("[name=end_date]")
@@ -126,6 +132,7 @@ export function ClaimFilters({
       aria-label={copy.filtersLabel}
       className="card bg-base-200 shadow-sm"
       onSubmit={submit}
+      ref={formRef}
       role="search"
     >
       <div className="card-body gap-4">
@@ -139,6 +146,7 @@ export function ClaimFilters({
               maxLength={150}
               name="search"
               placeholder={copy.filterEmployeeHint}
+              ref={searchRef}
               type="search"
             />
           </label>
@@ -168,6 +176,7 @@ export function ClaimFilters({
               <select
                 className="select"
                 defaultValue={filters.outcome ?? ""}
+                key={filters.outcome}
                 name="outcome"
               >
                 <option value="">{copy.outcomeAll}</option>
@@ -200,7 +209,11 @@ export function ClaimFilters({
             {Object.keys(filters).length ? (
               <button
                 className="btn btn-sm"
-                onClick={() => onApply({})}
+                onClick={() => {
+                  // This button disappears together with the filters.
+                  searchRef.current?.focus();
+                  onApply({});
+                }}
                 type="button"
               >
                 {copy.clearFilters}

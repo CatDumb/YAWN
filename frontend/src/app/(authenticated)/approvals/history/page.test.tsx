@@ -14,6 +14,7 @@ import DecisionHistoryPage from "./page";
 
 const decision = {
   id: 1,
+  record_id: 7,
   employee_name: "Ada Lovelace",
   employee_email: "ada@example.com",
   work_date: "2026-07-24",
@@ -38,7 +39,13 @@ describe("Decision history page", () => {
   it("shows each decision with what happened to it later", async () => {
     search.value = "outcome=rejected";
     apiFetch.mockImplementation(async () =>
-      reply([decision, { ...decision, id: 2, reason: "", ended_by: null }], 2),
+      reply(
+        [
+          decision,
+          { ...decision, id: 2, reason: "", record_id: null, ended_by: null },
+        ],
+        2,
+      ),
     );
     render(<DecisionHistoryPage />);
 
@@ -49,6 +56,14 @@ describe("Decision history page", () => {
       "/api/v1/approvals/history/?page=1&outcome=rejected",
     );
     expect(screen.queryByRole("button", { name: /Undo|Approve/ })).toBeNull();
+    expect(screen.getByText(/no longer belongs to you/)).toBeVisible();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "View endorsements" }));
+    expect(apiFetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
+      "/api/v1/work-in-office/7/evidence/",
+      "/api/v1/endorsements/claims/7/",
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(window.location.search).toBe("?outcome=rejected&page=2");
   });

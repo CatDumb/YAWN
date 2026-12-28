@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
 import { QueuePagination } from "@/features/approvals/list-controls";
@@ -32,11 +32,16 @@ function ManagerAssignments() {
     managers: Manager[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ text: string } | null>(null);
+
+  const [reloadToken, setReloadToken] = useState(0);
+  const savedRef = useRef<HTMLDivElement>(null);
+  const reload = () => setReloadToken((token) => token + 1);
 
   // Keeps the list on screen while it refreshes, so an open form keeps its input.
-  const load = useCallback(
-    async (isCurrent: () => boolean = () => true) => {
+  useEffect(() => {
+    let superseded = false;
+    void (async () => {
       try {
         const [list, managers] = await Promise.all([
           apiFetch(`/api/v1/manager-assignments/?page=${page}`),
@@ -50,23 +55,20 @@ function ManagerAssignments() {
           list: (await list.json()) as AssignmentPage,
           managers: (await managers.json()) as Manager[],
         };
-        if (!isCurrent()) return;
+        if (superseded) return;
         setData(next);
         setError(null);
       } catch (reason) {
-        if (isCurrent()) setError(userFacingError(reason, copy.loadFailed));
+        if (!superseded) setError(userFacingError(reason, copy.loadFailed));
       }
-    },
-    [copy.loadFailed, page],
-  );
-  useEffect(() => {
-    let current = true;
-    const timer = window.setTimeout(() => void load(() => current), 0);
+    })();
     return () => {
-      current = false;
-      window.clearTimeout(timer);
+      superseded = true;
     };
-  }, [load]);
+  }, [copy.loadFailed, page, reloadToken]);
+
+  // The saved form is gone and its row may move, so focus goes to the confirmation.
+  useEffect(() => savedRef.current?.focus(), [saved]);
 
   const shown = data?.page === page ? data : null;
   return (
@@ -90,18 +92,19 @@ function ManagerAssignments() {
         {error ? (
           <div className="alert alert-error" role="alert">
             <span>{error}</span>
-            <button
-              className="btn btn-sm"
-              onClick={() => void load()}
-              type="button"
-            >
+            <button className="btn btn-sm" onClick={reload} type="button">
               {messages.common.retry}
             </button>
           </div>
         ) : null}
         {saved ? (
-          <div className="alert alert-success" role="status">
-            <span>{saved}</span>
+          <div
+            className="alert alert-success"
+            ref={savedRef}
+            role="status"
+            tabIndex={-1}
+          >
+            <span>{saved.text}</span>
           </div>
         ) : null}
         {shown ? (
@@ -125,10 +128,14 @@ function ManagerAssignments() {
                       onChanged={(changed) => {
                         setSaved(
                           changed
-                            ? formatMessage(copy.saved, { name: row.name })
+                            ? {
+                                text: formatMessage(copy.saved, {
+                                  name: row.name,
+                                }),
+                              }
                             : null,
                         );
-                        void load();
+                        reload();
                       }}
                       row={row}
                       today={shown.list.company_date}

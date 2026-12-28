@@ -32,6 +32,14 @@ vi.mock("../seating/held-seat", () => ({
 
 import { RecordForm } from "./record-form";
 
+// Nothing can be saved until the company date has loaded.
+async function renderNewForm() {
+  render(<RecordForm />);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled(),
+  );
+}
+
 describe("RecordForm", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -47,13 +55,14 @@ describe("RecordForm", () => {
 
   it("saves explicit drafts and submits an office claim", async () => {
     saveWorkInOffice.mockResolvedValueOnce({ id: 8 });
-    render(<RecordForm />);
+    await renderNewForm();
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith("/work-in-office?saved=8"),
     );
     expect(saveWorkInOffice).toHaveBeenCalledWith(
       expect.objectContaining({
+        work_date: "2026-07-23",
         location_choice: null,
         save_as_draft: true,
       }),
@@ -85,7 +94,7 @@ describe("RecordForm", () => {
 
   it("saves a new record as a draft and opens it to add evidence", async () => {
     saveWorkInOffice.mockResolvedValueOnce({ id: 8 });
-    render(<RecordForm />);
+    await renderNewForm();
     expect(screen.queryByText("Photos as evidence (optional)")).toBeNull();
     fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
       target: { value: "in_office" },
@@ -106,7 +115,7 @@ describe("RecordForm", () => {
   it("keeps form input on a stale conflict", async () => {
     const conflict = new ApiError("Record changed.", 409);
     saveWorkInOffice.mockRejectedValueOnce(conflict);
-    render(<RecordForm />);
+    await renderNewForm();
     fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
       target: { value: "not_in_office" },
     });

@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,10 +9,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+const { apiFetch, search } = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
+  search: { value: "" },
+}));
 vi.mock("@/lib/api", () => ({ apiFetch }));
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search.value),
 }));
 
 import ManagerAssignmentsPage from "./page";
@@ -74,6 +78,7 @@ const changes = () =>
 
 describe("Manager assignments page", () => {
   beforeEach(() => {
+    search.value = "";
     change = () => json({}, 201);
     apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init) return change();
@@ -121,6 +126,11 @@ describe("Manager assignments page", () => {
     expect(
       await screen.findByText("Saved the change for Olga Other."),
     ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByText("Saved the change for Olga Other.").parentElement,
+      ).toHaveFocus(),
+    );
     expect(changes()).toEqual([
       [
         "POST",
@@ -187,6 +197,114 @@ describe("Manager assignments page", () => {
         ["DELETE", `${base}6/`, undefined],
       ]),
     );
+  });
+
+  it("returns focus to the employee when a form is closed", async () => {
+    render(<ManagerAssignmentsPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Assign manager: Olga Other" }),
+    );
+    fireEvent.click(card("Olga Other").getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByRole("heading", { name: "Olga Other" })).toHaveFocus();
+  });
+
+  it("names the days that a later start leaves without a manager", async () => {
+    const ending = {
+      ...list.results[1],
+      current: { ...assignment, effective_to: "2026-08-05" },
+      upcoming: [],
+    };
+    apiFetch.mockImplementation(async (url: string) =>
+      json(
+        url === `${base}?page=1`
+          ? { ...list, results: [list.results[0], ending] }
+          : [],
+      ),
+    );
+    render(<ManagerAssignmentsPage />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Change manager: Ada Lovelace",
+      }),
+    );
+    const ada = card("Ada Lovelace");
+    const start = (value: string) =>
+      fireEvent.change(ada.getByLabelText("Start date"), { target: { value } });
+    expect(ada.getByText(/is replaced from the start date/)).toBeVisible();
+    start("2026-08-06");
+    expect(ada.queryByRole("status")).toBeNull();
+    start("2026-08-10");
+    expect(ada.getByRole("status")).toHaveTextContent(
+      "From Aug 6, 2026 to Aug 9, 2026 this employee has no manager.",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Assign manager: Olga Other" }),
+    );
+    const olga = card("Olga Other");
+    expect(olga.queryByRole("status")).toBeNull();
+    fireEvent.change(olga.getByLabelText("Start date"), {
+      target: { value: "2026-08-01" },
+    });
+    expect(olga.getByRole("status")).toHaveTextContent(
+      "From Jul 31, 2026 to Jul 31, 2026",
+    );
+  });
+
+  it("ignores a slow refresh of a page that is no longer open", async () => {
+    let finishSave!: (response: Response) => void;
+    let finishRefresh!: (response: Response) => void;
+    let firstPageLoads = 0;
+    apiFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init)
+        return new Promise((resolve) => {
+          finishSave = resolve;
+        });
+      if (url === `${base}?page=2`)
+        return Promise.resolve(
+          json({
+            ...list,
+            results: [{ ...list.results[0], name: "Page Two" }],
+          }),
+        );
+      if (url !== `${base}?page=1`) return Promise.resolve(json([]));
+      firstPageLoads += 1;
+      if (firstPageLoads === 1) return Promise.resolve(json(list));
+      return new Promise((resolve) => {
+        finishRefresh = resolve;
+      });
+    });
+    const view = render(<ManagerAssignmentsPage />);
+    const endAda = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "End assignment: Ada Lovelace",
+        }),
+      );
+      fireEvent.click(
+        card("Ada Lovelace").getByRole("button", { name: "Save" }),
+      );
+    };
+    await endAda();
+    await act(async () => finishSave(json({})));
+    await waitFor(() => expect(firstPageLoads).toBe(2));
+    await endAda();
+
+    search.value = "page=2";
+    view.rerender(<ManagerAssignmentsPage />);
+    expect(
+      await screen.findByRole("heading", { name: "Page Two" }),
+    ).toBeVisible();
+    await act(async () => {
+      finishRefresh(json(list));
+      finishSave(json({}));
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Page Two" }),
+    ).toBeVisible();
+    expect(firstPageLoads).toBe(2);
   });
 
   it("offers a retry when the list cannot load", async () => {

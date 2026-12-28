@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+const managerLabel = "E2E Manager (e2e.manager@example.com)";
 const mailDirectory = path.resolve(__dirname, "../../backend/.e2e/mail");
 
 async function messageNames(): Promise<Set<string>> {
@@ -81,7 +82,7 @@ test("HR assigns a manager who approves two claims together", async ({
   await page
     .getByRole("button", { name: "Assign manager: Nguyễn Đặng" })
     .click();
-  await page.getByLabel("New manager").selectOption({ index: 1 });
+  await page.getByLabel("New manager").selectOption({ label: managerLabel });
   await expect(page.getByLabel("Start date")).toHaveValue("2026-07-29");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(
@@ -97,9 +98,14 @@ test("HR assigns a manager who approves two claims together", async ({
 
   // The assignment starts today, so yesterday's claim waits for HR to name an owner.
   await page.getByRole("link", { name: "Reassign pending claims" }).click();
-  const unowned = page.getByRole("article").filter({ hasText: "Jul 28, 2026" });
+  const unowned = page
+    .getByRole("article")
+    .filter({ hasText: "Nguyễn Đặng" })
+    .filter({ hasText: "Jul 28, 2026" });
   await unowned.getByRole("button", { name: "Assign manager" }).click();
-  await unowned.getByLabel("Active manager").selectOption({ index: 1 });
+  await unowned
+    .getByLabel("Active manager")
+    .selectOption({ label: managerLabel });
   await unowned.getByLabel("Assignment reason").fill("New assignment");
   await unowned.getByRole("button", { name: "Assign manager" }).click();
   await expect(
@@ -112,6 +118,12 @@ test("HR assigns a manager who approves two claims together", async ({
   await manager.getByLabel("Employee", { exact: true }).fill("nguyen dang");
   await manager.getByRole("button", { name: "Apply filters" }).click();
   await expect(manager).toHaveURL(/\?search=nguyen\+dang$/);
+  await expect(
+    manager.getByLabel("Select all 2 claims shown on this page"),
+  ).toBeVisible();
+  await expect(
+    manager.getByRole("button", { name: "Apply filters" }),
+  ).toBeFocused();
   await manager.reload();
   await expect(manager.getByLabel("Employee", { exact: true })).toHaveValue(
     "nguyen dang",
@@ -141,4 +153,10 @@ test("HR assigns a manager who approves two claims together", async ({
         .filter({ hasText: "Nguyễn Đặng" })
         .filter({ hasText: day }),
     ).toContainText("Approved");
+
+  const decision = manager.getByRole("row").filter({ hasText: "Jul 29, 2026" });
+  await decision.getByRole("button", { name: "View evidence" }).click();
+  await decision.getByRole("button", { name: "View endorsements" }).click();
+  await expect(decision.getByRole("status")).toHaveCount(2);
+  await expect(decision.getByRole("alert")).toHaveCount(0);
 });

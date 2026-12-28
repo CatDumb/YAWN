@@ -210,7 +210,7 @@ describe("Approvals page", () => {
     expect(outcome).toHaveTextContent("Approved claims: 1.");
     expect(outcome).toHaveTextContent(/Grace Hopper, Jul 24, 2026:.*changed/);
     expect(outcome).toHaveTextContent("cannot be undone here");
-    expect(outcome).toHaveFocus();
+    await waitFor(() => expect(outcome).toHaveFocus());
     expect(bodyOf(batchPath)).toEqual({
       items: [
         { id: 7, version: 1 },
@@ -279,6 +279,8 @@ describe("Approvals page", () => {
     expect(window.location.search).toBe("?page=2");
 
     set("Work date from", "");
+    const apply = screen.getByRole("button", { name: "Apply filters" });
+    apply.focus();
     fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
     expect(window.location.search).toBe(
       "?search=ada&end_date=2026-07-24&reconciliation_only=true",
@@ -287,6 +289,18 @@ describe("Approvals page", () => {
     expect(
       await screen.findByText("No claims match these filters."),
     ).toBeVisible();
+    expect(apply).toHaveFocus();
+    expect(screen.getByLabelText("Employee")).toHaveValue("ada");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    goTo(window.location.search);
+    expect(await screen.findByLabelText(/^Select claim of Ada/)).toBeVisible();
+    expect(screen.getByLabelText("Employee")).toHaveFocus();
+    expect(screen.getByLabelText("Employee")).toHaveValue("");
+    expect(
+      screen.getByLabelText("Reconciliation period only"),
+    ).not.toBeChecked();
   });
 
   it("offers a next page only when the server reports one", async () => {

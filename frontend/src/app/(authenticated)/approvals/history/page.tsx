@@ -10,6 +10,8 @@ import {
   QueuePagination,
 } from "@/features/approvals/list-controls";
 import { useQueryState } from "@/features/approvals/query-state";
+import { EndorsementSummary } from "@/features/endorsements/endorsement-summary";
+import { EvidenceViewer } from "@/features/evidence/evidence-viewer";
 import { auditActionLabel } from "@/features/work-in-office/audit-labels";
 import { apiFetch } from "@/lib/api";
 import { apiErrorFromResponse, userFacingError } from "@/lib/errors";
@@ -18,6 +20,8 @@ import { formatDay } from "@/lib/labels";
 
 type Decision = {
   id: number;
+  /** Null when the claim no longer belongs to this manager. */
+  record_id: number | null;
   employee_name: string;
   employee_email: string;
   work_date: string;
@@ -79,7 +83,6 @@ function DecisionHistory() {
         <ClaimFilters
           copy={copy}
           filters={filters}
-          key={apiQuery}
           onApply={applyFilters}
           withOutcome
         />
@@ -110,6 +113,7 @@ function DecisionHistory() {
                   <th>{copy.workDate}</th>
                   <th>{copy.outcome}</th>
                   <th>{copy.laterChange}</th>
+                  <th>{copy.supporting}</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,6 +150,16 @@ function DecisionHistory() {
                             messages.workInOffice,
                           )
                         : copy.noLaterChange}
+                    </td>
+                    <td>
+                      {decision.record_id === null ? (
+                        copy.noAccess
+                      ) : (
+                        <>
+                          <EvidenceViewer recordId={decision.record_id} />
+                          <EndorsementSummary claimId={decision.record_id} />
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}

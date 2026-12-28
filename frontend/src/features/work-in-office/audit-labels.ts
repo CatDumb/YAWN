@@ -31,6 +31,7 @@ export function auditActionLabel(eventType: string, copy: WorkInOfficeCopy) {
     "work_logs.self_approval_migrated": copy.auditSelfApprovalMigrated,
     "work_logs.record_older_date_overridden": copy.auditOlderDateOverridden,
     "work_logs.approval_reversed_by_admin": copy.auditApprovalReversedByAdmin,
+    "work_logs.expired_claim_restored": copy.auditExpiredClaimRestored,
   };
   return labels[eventType] ?? copy.auditUnknownAction;
 }

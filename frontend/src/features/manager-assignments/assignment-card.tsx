@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { apiFetch } from "../../lib/api";
 import { responseDetail } from "../../lib/errors";
@@ -35,6 +35,19 @@ function nextDay(day: string) {
   return date.toISOString().slice(0, 10);
 }
 
+/** Days before `start` that no assignment covers, or null. */
+function uncoveredDays(row: AssignmentRow, start: string, today: string) {
+  if (inEffect(row, start)) return null;
+  const from = [row.current, ...row.upcoming].reduce((first, assignment) => {
+    const end = assignment?.effective_to;
+    return end && end < start && nextDay(end) > first ? nextDay(end) : first;
+  }, today);
+  if (from >= start) return null;
+  const to = new Date(`${start}T00:00:00Z`);
+  to.setUTCDate(to.getUTCDate() - 1);
+  return { from, to: to.toISOString().slice(0, 10) };
+}
+
 function inEffect(row: AssignmentRow, day: string) {
   return [...(row.current ? [row.current] : []), ...row.upcoming].find(
     ({ effective_from, effective_to }) =>
@@ -59,10 +72,22 @@ export function AssignmentCard({
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [start, setStart] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
-  function open(next: Action | null) {
+  const firstStart = row.current ? nextDay(today) : today;
+
+  function open(next: Action) {
     setError(null);
+    setStart(firstStart);
     setAction(next);
+  }
+
+  function close() {
+    setError(null);
+    setAction(null);
+    // The form disappears with the focused button in it.
+    headingRef.current?.focus();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -101,7 +126,7 @@ export function AssignmentCard({
         onChanged(true);
       } else if (response.status === 409 || response.status === 404) {
         // An end or cancel form holds the old assignment, so it has to be opened again.
-        if (action.kind !== "assign") setAction(null);
+        if (action.kind !== "assign") close();
         setError(copy.changed);
         onChanged(false);
       } else setError(await responseDetail(response, copy.saveFailed));
@@ -141,7 +166,21 @@ export function AssignmentCard({
       {label}
     </button>
   );
-  const firstStart = row.current ? nextDay(today) : today;
+  const gap = uncoveredDays(row, start, today);
+  const assignHint = gap
+    ? formatMessage(copy.gapHint, {
+        start: formatDay(gap.from),
+        end: formatDay(gap.to),
+      })
+    : row.current && inEffect(row, start)
+      ? copy.startTomorrowHint
+      : null;
+  const hint =
+    action?.kind === "assign"
+      ? assignHint
+      : action?.kind === "end"
+        ? copy.endHint
+        : copy.cancelHint;
   const hintId = `assignment-hint-${row.employee_membership_id}`;
 
   return (
@@ -151,7 +190,13 @@ export function AssignmentCard({
       <div className="card-body gap-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="font-semibold wrap-anywhere">{row.name}</h2>
+            <h2
+              className="font-semibold wrap-anywhere"
+              ref={headingRef}
+              tabIndex={-1}
+            >
+              {row.name}
+            </h2>
             <p className="text-base-content/70 text-sm wrap-anywhere">
               {row.email}
             </p>
@@ -209,14 +254,13 @@ export function AssignmentCard({
                   {action.kind === "assign" ? copy.startDate : copy.endDate}
                 </span>
                 <input
-                  aria-describedby={
-                    action.kind === "end" || row.current ? hintId : undefined
-                  }
+                  aria-describedby={hint ? hintId : undefined}
                   autoFocus={action.kind === "end"}
                   className="input"
                   defaultValue={action.kind === "assign" ? firstStart : today}
                   min={action.kind === "assign" ? firstStart : today}
                   name="date"
+                  onChange={(event) => setStart(event.target.value)}
                   required
                   type="date"
                 />
@@ -235,18 +279,18 @@ export function AssignmentCard({
             <button
               className="btn"
               disabled={busy}
-              onClick={() => open(null)}
+              onClick={close}
               type="button"
             >
               {messages.common.cancel}
             </button>
-            {action.kind !== "assign" || row.current ? (
-              <p className="text-base-content/70 w-full text-sm" id={hintId}>
-                {action.kind === "assign"
-                  ? copy.startTomorrowHint
-                  : action.kind === "end"
-                    ? copy.endHint
-                    : copy.cancelHint}
+            {hint ? (
+              <p
+                className="text-base-content/70 w-full text-sm"
+                id={hintId}
+                role="status"
+              >
+                {hint}
               </p>
             ) : null}
           </form>

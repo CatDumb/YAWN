@@ -160,7 +160,9 @@
     "outcomeApproved": "Approved",
     "outcomeRejected": "Rejected",
     "laterChange": "Later change",
-    "noLaterChange": "None"
+    "noLaterChange": "None",
+    "supporting": "Evidence and endorsements",
+    "noAccess": "Not available: this claim no longer belongs to you."
   },
   "managerAssignments": {
     "eyebrow": "YAWN / Administration",
@@ -197,7 +199,8 @@
     "paginationLabel": "Manager assignment pages",
     "pageLabel": "Page {page}",
     "previousPage": "Previous",
-    "nextPage": "Next"
+    "nextPage": "Next",
+    "gapHint": "From {start} to {end} this employee has no manager. New claims for those days wait for HR."
   },
   "reports": {
     "eyebrow": "YAWN / Reports",
@@ -597,7 +600,8 @@
     "conflictKept": "This is the latest saved record. Your unsaved input is kept below, and submitting it replaces the saved values.",
     "savedNote": "Saved note: {note}",
     "conflictLocked": "This record is locked, so your input was not applied. Copy it now if you need it; it disappears when you leave this page.",
-    "unappliedInput": "Your input that was not applied"
+    "unappliedInput": "Your input that was not applied",
+    "auditExpiredClaimRestored": "Expired claim restored"
   },
   "reasons": {
     "weekend": "Weekend",

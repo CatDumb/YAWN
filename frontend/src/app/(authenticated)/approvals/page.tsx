@@ -494,7 +494,6 @@ function ApprovalsContent() {
             <ClaimFilters
               copy={copy}
               filters={filters}
-              key={apiQuery}
               onApply={applyFilters}
             />
           </>
