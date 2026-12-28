@@ -1,5 +1,9 @@
 # Phase 3 Subphase Index
 
+> **Status 2026-12-28:** the owner removed the release-candidate gate. The code was audited item by item
+> and the defects found were fixed. The status columns and unticked boxes below are historical. Current
+> state, decisions and known gaps are in [docs/agents/decisions.md](../docs/agents/decisions.md).
+
 Phase 3 is split into nine delivery subphases plus one mandatory remediation gate. `overall.md` remains the product and scope authority. These files turn its delivery sequence into implementation plans and completion checklists.
 
 | Subphase | Name | Status | Plan | Checklist |

@@ -36,6 +36,7 @@ try {
 Push-Location (Join-Path $repositoryRoot "frontend")
 try {
     Invoke-Check "Frontend format" { npm run format:check }
+    Invoke-Check "Frontend translations" { npm run i18n:check }
     Invoke-Check "Frontend lint" { npm run lint }
     Invoke-Check "Frontend types" { npm run typecheck }
     Invoke-Check "Frontend tests" { npm run test:coverage }

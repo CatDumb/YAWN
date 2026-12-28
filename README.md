@@ -6,7 +6,7 @@ Single-company web app for tracking work-in-office activity, approvals, endorsem
 
 ## Repository status
 
-Phase 1 foundation covers frontend/backend scaffolding, operational baseline, local containers, tests, and CI/CD definitions. Phase 2 adds identity and access; daily work-log features begin in Phase 3.
+Phases 1 to 6 are built: identity and access, daily logs and ratio, manager workflow, endorsements, private evidence, and seats. The owner's hand test is pending; see [hand-test list](docs/hand-test.md) and [decisions and known gaps](docs/agents/decisions.md).
 
 See [ROADMAP.md](ROADMAP.md) for delivery phases and [TECHSTACK.md](TECHSTACK.md) for architecture and technology decisions.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for required commit-message format and [CHANGELOG.md](CHANGELOG.md) for release history.
@@ -14,7 +14,7 @@ See [testing](docs/testing.md) and [infrastructure](docs/infrastructure.md) for 
 
 ## Phase 2 identity and access
 
-Phase 2 design and implementation baseline lives in [recap.md](recap.md). Flow documentation:
+Flow documentation:
 
 - [Access-request sign-up](docs/auth-sign-up.md)
 - [OTP login, session, and logout](docs/auth-login.md)
@@ -36,7 +36,6 @@ backend/              Django and Django REST Framework API
   apps/                Django domain applications
 tests/                Cross-service and end-to-end tests
 .github/workflows/    CI/CD workflow definitions
-infra/                Deployment support files
 ```
 
 ## Development
