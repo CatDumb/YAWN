@@ -20,17 +20,18 @@ export default function EndorsementsPage() {
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const longDate = new Intl.DateTimeFormat(
     language === "vi" ? "vi-VN" : "en-US",
     { dateStyle: "full" },
   );
 
   const load = useCallback(
-    (page: number) =>
+    (page: number, append = false) =>
       listEndorsementRequests(page, copy.loadFailed)
         .then((body) => {
           setRequests((current) =>
-            page === 1 || !current
+            !append || !current
               ? body.results
               : [
                   ...current,
@@ -40,11 +41,26 @@ export default function EndorsementsPage() {
                 ],
           );
           setNextPage(body.next_page);
+          return body.next_page !== null;
         })
-        .catch((reason) => setError(userFacingError(reason, copy.loadFailed))),
+        .catch((reason) => {
+          setError(userFacingError(reason, copy.loadFailed));
+          return false;
+        }),
     [copy.loadFailed],
   );
   useEffect(() => void load(1), [load]);
+
+  // An answer moves its request down the list, which shifts unread requests onto
+  // pages already shown. Reading again from page 1 is what makes sure none is missed.
+  async function loadMore(lastPage: number) {
+    setError(null);
+    setLoadingMore(true);
+    for (let page = 1; page <= lastPage; page += 1) {
+      if (!(await load(page, true))) break;
+    }
+    setLoadingMore(false);
+  }
 
   async function answer(
     request: EndorsementRequest,
@@ -148,7 +164,7 @@ export default function EndorsementsPage() {
                           <button
                             aria-label={buttonLabel(copy.endorseLabel)}
                             className="btn btn-primary"
-                            disabled={busy === request.id}
+                            disabled={busy === request.id || loadingMore}
                             onClick={(event) => {
                               event.currentTarget.closest("li")?.focus();
                               void answer(request, "endorse");
@@ -166,7 +182,7 @@ export default function EndorsementsPage() {
                                 : copy.withdrawLabel,
                             )}
                             className="btn"
-                            disabled={busy === request.id}
+                            disabled={busy === request.id || loadingMore}
                             onClick={(event) => {
                               event.currentTarget.closest("li")?.focus();
                               void answer(request, "withdraw");
@@ -197,10 +213,8 @@ export default function EndorsementsPage() {
         {nextPage ? (
           <button
             className="btn"
-            onClick={() => {
-              setError(null);
-              void load(nextPage);
-            }}
+            disabled={loadingMore || busy !== null}
+            onClick={() => void loadMore(nextPage)}
             type="button"
           >
             {copy.loadMore}

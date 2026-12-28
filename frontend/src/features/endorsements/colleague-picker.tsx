@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { isAbortError, userFacingError } from "../../lib/errors";
 import {
@@ -11,7 +11,6 @@ import {
 import { SEARCH_LIMIT, searchColleagues, type Colleague } from "./api";
 
 type Props = {
-  disabled?: boolean;
   excludedIds: number[];
   onPick: (colleague: Colleague) => void;
 };
@@ -36,7 +35,7 @@ export function colleagueLabel(colleague: Colleague) {
     .join(" · ");
 }
 
-export function ColleaguePicker({ disabled, excludedIds, onPick }: Props) {
+export function ColleaguePicker({ excludedIds, onPick }: Props) {
   const copy = messagesFor(languageFromDocument()).endorsements;
   const hintId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -47,6 +46,17 @@ export function ColleaguePicker({ disabled, excludedIds, onPick }: Props) {
   const people = current?.people?.filter(
     (person) => !excludedIds.includes(person.id),
   );
+
+  // The last allowed pick removes this box. Hand its focus to the enclosing group.
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    return () => {
+      if (input && document.activeElement === input)
+        input
+          .closest<HTMLElement>("[tabindex='-1']")
+          ?.focus({ preventScroll: true });
+    };
+  }, []);
 
   useEffect(() => {
     if (!canSearch(query)) return;
@@ -76,7 +86,6 @@ export function ColleaguePicker({ disabled, excludedIds, onPick }: Props) {
           aria-describedby={hintId}
           autoComplete="off"
           className="input w-full"
-          disabled={disabled}
           maxLength={100}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -110,7 +119,6 @@ export function ColleaguePicker({ disabled, excludedIds, onPick }: Props) {
           {people.map((person) => (
             <li key={person.id}>
               <button
-                disabled={disabled}
                 onClick={() => {
                   onPick(person);
                   setText("");

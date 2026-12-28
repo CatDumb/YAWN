@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, userFacingError } from "../../lib/errors";
 import {
@@ -9,10 +9,12 @@ import {
   messagesFor,
 } from "../../lib/i18n";
 import {
+  forgetUntagged,
   getRecordEndorsements,
   MAX_COLLEAGUES,
   removeEndorsement,
   tagColleagues,
+  untaggedNames,
   type RecordEndorsements,
 } from "./api";
 import { ColleaguePicker } from "./colleague-picker";
@@ -22,14 +24,16 @@ import { EndorsementList } from "./endorsement-list";
 export function EndorsementPanel({ recordId }: { recordId: number }) {
   const messages = messagesFor(languageFromDocument());
   const copy = messages.endorsements;
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+  const queue = useRef(Promise.resolve());
   const [summary, setSummary] = useState<RecordEndorsements | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    new URLSearchParams(window.location.search).get("tagging") === "failed"
-      ? copy.tagAfterSaveFailed
-      : null,
-  );
+  const [pending, setPending] = useState(0);
+  const [error, setError] = useState<string | null>(() => {
+    const names = untaggedNames(recordId);
+    return names
+      ? formatMessage(copy.tagAfterSaveFailed, { names: names.join(", ") })
+      : null;
+  });
 
   const load = useCallback(
     () =>
@@ -40,26 +44,34 @@ export function EndorsementPanel({ recordId }: { recordId: number }) {
   );
   useEffect(() => void load(), [load]);
 
-  async function change(request: Promise<unknown>, failure: string) {
+  /** Run changes one after another, so a quick second pick is neither lost nor overtaken. */
+  function change(send: () => unknown, failure: string) {
+    forgetUntagged();
     setError(null);
-    setBusy(true);
-    try {
-      await request;
-    } catch (reason) {
-      setError(
-        reason instanceof ApiError && reason.status === 409
-          ? copy.alreadyAnswered
-          : userFacingError(reason, failure),
-      );
-    }
-    await load();
-    setBusy(false);
+    setPending((count) => count + 1);
+    queue.current = queue.current.then(async () => {
+      try {
+        await send();
+      } catch (reason) {
+        setError(
+          reason instanceof ApiError && reason.status === 409
+            ? copy.alreadyAnswered
+            : userFacingError(reason, failure),
+        );
+      }
+      await load();
+      setPending((count) => count - 1);
+    });
   }
 
   return (
-    <section className="card bg-base-200 mt-6 shadow-sm">
+    <section
+      aria-labelledby={headingId}
+      className="card bg-base-200 mt-6 shadow-sm"
+      tabIndex={-1}
+    >
       <div className="card-body">
-        <h2 className="card-title" ref={headingRef} tabIndex={-1}>
+        <h2 className="card-title" id={headingId}>
           {copy.panelTitle}
         </h2>
         <p className="text-base-content/70 text-sm">{copy.ownerIntro}</p>
@@ -89,15 +101,18 @@ export function EndorsementPanel({ recordId }: { recordId: number }) {
                     <button
                       aria-label={formatMessage(copy.removeLabel, { name })}
                       className="btn btn-ghost btn-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        headingRef.current?.focus();
-                        void change(
-                          removeEndorsement(
-                            recordId,
-                            endorsement.id,
-                            copy.removeFailed,
-                          ),
+                      disabled={pending > 0}
+                      onClick={(event) => {
+                        event.currentTarget
+                          .closest("section")
+                          ?.focus({ preventScroll: true });
+                        change(
+                          () =>
+                            removeEndorsement(
+                              recordId,
+                              endorsement.id,
+                              copy.removeFailed,
+                            ),
                           copy.removeFailed,
                         );
                       }}
@@ -118,15 +133,17 @@ export function EndorsementPanel({ recordId }: { recordId: number }) {
               <ColleaguePicker
                 excludedIds={summary.results.map((item) => item.colleague_id)}
                 onPick={(colleague) => {
-                  if (busy) return;
-                  void change(
-                    tagColleagues(recordId, [colleague.id], copy.tagFailed),
-                    copy.tagFailed,
+                  const failure = formatMessage(copy.tagFailed, {
+                    name: colleague.name,
+                  });
+                  change(
+                    () => tagColleagues(recordId, [colleague.id], failure),
+                    failure,
                   );
                 }}
               />
             ) : summary.results.length >= MAX_COLLEAGUES ? (
-              <p className="text-base-content/70 text-sm">
+              <p className="text-base-content/70 text-sm" role="status">
                 {copy.limitReached}
               </p>
             ) : null}

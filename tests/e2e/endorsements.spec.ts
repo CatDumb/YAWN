@@ -135,3 +135,38 @@ test("a colleague endorses and withdraws while the claim waits for its manager",
   ).toBeVisible();
   await expect(claim.getByRole("button", { name: "Approve" })).toBeEnabled();
 });
+
+test("a failed tag is named once on the saved record and can be repeated", async ({
+  page,
+}) => {
+  await signIn(page, ownerEmail);
+  await page.goto("/work-in-office/new");
+  await expect(page.getByLabel("Work date")).toHaveValue("2026-07-29");
+  await page.getByLabel("Work date").fill("2026-07-28");
+  await page
+    .getByLabel("Did you work in the office?")
+    .selectOption("in_office");
+  const search = page.getByLabel("Search colleagues by name");
+  await search.fill("cora");
+  await page.getByRole("button", { name: "Cora Colleague" }).click();
+
+  const tagUrl = /\/work-in-office\/\d+\/endorsements\/$/;
+  await page.route(tagUrl, (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await page.getByRole("button", { name: "Submit record" }).click();
+  await expect(page).toHaveURL(/\/work-in-office\/\d+$/);
+  const alert = page.getByText(/were not tagged: Cora Colleague\./);
+  await expect(alert).toBeVisible();
+  await page.unroute(tagUrl);
+
+  await page.reload();
+  await expect(page.getByText("No colleagues tagged yet.")).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await search.fill("cora");
+  await page.getByRole("button", { name: "Cora Colleague" }).click();
+  await expect(search).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Remove Cora Colleague" }),
+  ).toBeVisible();
+});

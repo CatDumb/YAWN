@@ -92,7 +92,6 @@ beforeEach(() => {
   apiFetch.mockReset().mockImplementation(reply);
   replace.mockReset();
   saveWorkInOffice.mockReset();
-  window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
 
@@ -121,19 +120,63 @@ describe("new record form", () => {
     expect(replace).toHaveBeenCalledWith("/work-in-office?saved=4");
   });
 
-  it("opens the saved record with an explanation when tagging fails", async () => {
+  it("names the untagged people once, on the saved record", async () => {
     saveWorkInOffice.mockResolvedValue({ id: 4, location_choice: "in_office" });
-    replies[`POST ${RECORD}`] = { status: 503, body: {} };
+    replies[`POST ${RECORD}`] = [
+      { status: 503, body: {} },
+      { body: { can_tag: true, results: [asked] } },
+    ];
     await submitWithCora();
-    expect(replace).toHaveBeenCalledWith("/work-in-office/4?tagging=failed");
+    // No flag and no name in the address: a reload must not bring the alert back.
+    expect(replace).toHaveBeenCalledWith("/work-in-office/4");
 
     cleanup();
-    window.history.replaceState(null, "", "/work-in-office/4?tagging=failed");
     replies[`GET ${RECORD}`] = { body: { can_tag: true, results: [] } };
+    render(<EndorsementPanel recordId={5} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
     render(<EndorsementPanel recordId={4} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your record was saved, but your colleagues were not tagged.",
+      "these colleagues were not tagged: Cora.",
     );
+
+    await screen.findByText("No colleagues tagged yet.");
+    await pickCora();
+    await waitFor(() => expect(calls("POST")).toHaveLength(2));
+    cleanup();
+    render(<EndorsementPanel recordId={4} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps keyboard focus in the field after the fifth pick", async () => {
+    replies[SEARCH] = {
+      body: [1, 2, 3, 4, 5].map((id) => ({
+        id,
+        name: `Person ${id}`,
+        location: null,
+        email_ending: null,
+      })),
+    };
+    render(<RecordForm />);
+    fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
+      target: { value: "in_office" },
+    });
+    for (const id of [1, 2, 3, 4, 5]) {
+      fireEvent.change(screen.getByLabelText("Search colleagues by name"), {
+        target: { value: "person" },
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: `Person ${id}` }),
+      );
+      if (id < 5)
+        expect(
+          screen.getByLabelText("Search colleagues by name"),
+        ).toHaveFocus();
+    }
+    expect(screen.queryByLabelText("Search colleagues by name")).toBeNull();
+    expect(
+      screen.getByRole("group", { name: /Colleagues who saw you/ }),
+    ).toHaveFocus();
   });
 
   it("does not search for one letter or submit the form on Enter", async () => {
@@ -167,6 +210,51 @@ describe("EndorsementPanel", () => {
       target: { value: "cor" },
     });
     expect(await screen.findByText("No matching colleague.")).toBeVisible();
+  });
+
+  it("saves a second pick made while the first is still being saved", async () => {
+    const mona = { id: 8, name: "Mona", location: null, email_ending: null };
+    const monaAsked = {
+      ...asked,
+      id: 2,
+      colleague_id: 8,
+      colleague_name: "Mona",
+    };
+    replies[SEARCH] = { body: [cora, mona] };
+    replies[`GET ${RECORD}`] = [
+      { body: { can_tag: true, results: [] } },
+      { body: { can_tag: true, results: [] } },
+      { body: { can_tag: false, results: [monaAsked] } },
+    ];
+    let finishFirst!: (response: Response) => void;
+    apiFetch.mockImplementation((path: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return reply(path, init);
+      if (calls("POST").length > 1)
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      return new Promise((resolve) => (finishFirst = resolve));
+    });
+    render(<EndorsementPanel recordId={4} />);
+    await screen.findByText("No colleagues tagged yet.");
+    await pickCora();
+    const box = screen.getByLabelText("Search colleagues by name");
+    fireEvent.change(box, { target: { value: "mo" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Mona" }));
+    expect(box).toHaveFocus();
+    expect(calls("POST")).toHaveLength(1);
+
+    finishFirst(new Response("{}", { status: 503 }));
+    expect(
+      await screen.findByRole("button", { name: "Remove Mona" }),
+    ).toBeVisible();
+    expect(
+      calls("POST").map(([, init]) => JSON.parse(init.body).colleague_ids),
+    ).toEqual([[7], [8]]);
+    // The first failure stays visible although the second pick succeeded.
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to tag Cora.");
+    // The box is gone, so its focus moved to the panel.
+    expect(
+      screen.getByRole("region", { name: "Colleague endorsements" }),
+    ).toHaveFocus();
   });
 
   it("explains when the colleague answered before the removal", async () => {
@@ -302,8 +390,54 @@ describe("EndorsementsPage", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("misses no request when answers reorder the list", async () => {
+    // Two per page, unanswered first, like the API.
+    const rows = [1, 2, 3, 4].map((id) => ({
+      ...request,
+      id,
+      owner_name: `Owner ${id}`,
+    }));
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        rows.find((row) => path.includes(`/${row.id}/`))!.state = "endorsed";
+        return new Response(null, { status: 204 });
+      }
+      const page = Number(path.split("page=")[1]);
+      const sorted = [
+        ...rows.filter((row) => row.state === "requested"),
+        ...rows.filter((row) => row.state !== "requested"),
+      ];
+      return new Response(
+        JSON.stringify({
+          results: sorted.slice(page * 2 - 2, page * 2),
+          next_page: page * 2 < rows.length ? page + 1 : null,
+        }),
+      );
+    });
+    render(<EndorsementsPage />);
+    for (const id of [1, 2]) {
+      const button = await screen.findByRole("button", {
+        name: new RegExp(`^Endorse Owner ${id},`),
+      });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(screen.getAllByText("You endorsed this day")).toHaveLength(id),
+      );
+    }
+    const more = screen.getByRole("button", { name: "Show more requests" });
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
+    expect(await screen.findByText("Owner 4")).toBeVisible();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Owner 1", "Owner 2", "Owner 3", "Owner 4"]);
+    await waitFor(() => expect(more).not.toBeInTheDocument());
+  });
+
   it("loads more requests and shows an empty list", async () => {
     replies[LIST] = [
+      { body: { results: [request], next_page: 2 } },
       { body: { results: [request], next_page: 2 } },
       {
         body: {

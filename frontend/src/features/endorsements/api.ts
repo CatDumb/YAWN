@@ -132,6 +132,17 @@ export async function answerEndorsementRequest(
   );
 }
 
+/** Names not tagged after the last save. In memory only, so a reload forgets them. */
+let untagged: { recordId: number; names: string[] } | null = null;
+
+export function untaggedNames(recordId: number) {
+  return untagged?.recordId === recordId ? untagged.names : null;
+}
+
+export function forgetUntagged() {
+  untagged = null;
+}
+
 /**
  * Tag the colleagues picked on the new-record form, once the record exists.
  * Returns where to go when that fails: the record is already saved.
@@ -149,6 +160,10 @@ export async function tagAfterSave(
     );
     return null;
   } catch {
-    return `/work-in-office/${record.id}?tagging=failed`;
+    untagged = {
+      recordId: record.id,
+      names: colleagues.map((colleague) => colleague.name),
+    };
+    return `/work-in-office/${record.id}`;
   }
 }
