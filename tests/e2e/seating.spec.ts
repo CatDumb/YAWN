@@ -159,10 +159,11 @@ test("HR sets up seats and two employees book different ones", async ({
   await expectNoSidewaysPageScroll(page);
 
   // Long names and the longer Vietnamese labels must fit on a phone.
+  // "chosen" marks a visitor choice, which an account without a saved preference takes over.
   await page.addInitScript(() =>
     localStorage.setItem(
       "yawn.preferences",
-      JSON.stringify({ language: "vi", theme: "system" }),
+      JSON.stringify({ chosen: true, language: "vi", theme: "system" }),
     ),
   );
   await page.reload();
