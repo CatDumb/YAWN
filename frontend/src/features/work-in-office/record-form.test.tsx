@@ -114,7 +114,7 @@ describe("RecordForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Record changed.",
     );
-    expect(screen.getByRole("alert")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
     expect(
       screen.getByRole("button", { name: "Reload latest state" }),
     ).toBeVisible();

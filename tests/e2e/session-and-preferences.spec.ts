@@ -94,13 +94,13 @@ test("a session that expires during use returns to sign-in", async ({
   await note.fill("Chưa lưu");
 
   await page.route("**/api/v1/**", (route) => route.abort());
-  await page.getByRole("button", { name: "Lưu bản nháp" }).click();
+  await page.getByRole("button", { exact: true, name: "Lưu bản nháp" }).click();
   await expect(page.getByRole("alert").first()).toBeVisible();
   await expect(note).toHaveValue("Chưa lưu");
   await page.unroute("**/api/v1/**");
 
   await context.clearCookies({ name: "sessionid" });
-  await page.getByRole("button", { name: "Lưu bản nháp" }).click();
+  await page.getByRole("button", { exact: true, name: "Lưu bản nháp" }).click();
   await expect(page).toHaveURL("/");
   await expect(
     page.getByRole("button", { name: "Request access", exact: true }),
