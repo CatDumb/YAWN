@@ -33,7 +33,8 @@ Backend paths are under `backend/`, frontend paths under `frontend/src/`.
 | Extend the manager queue (Phase 4) | `apps/work_logs/approvals.py`, `ordered_approval_queue` and the `Approval*View` classes in `apps/work_logs/views.py`, `app/(authenticated)/approvals/page.tsx`. |
 | Administer manager assignments (Phase 4) | `ManagerAssignment` in `apps/accounts/models.py`, `ManagerAssignmentAdmin` in `apps/accounts/admin.py`, `effective_manager` in `apps/work_logs/services.py`. |
 | Change endorsements (Phase 5) | `apps/endorsements/services.py`, `clear_tags` calls in `save_record`, `features/endorsements/`, `app/(authenticated)/endorsements/page.tsx`. |
-| Add evidence, floor plans, seats (Phase 6) | New apps `apps/evidence` and `apps/seating`, `apps/common/images.py`, `STORAGES` in `config/settings/base.py`, the `cleanup` service in `compose.yaml`, `record-form.tsx`. Read "Not built yet" in [architecture.md](architecture.md) first. |
+| Change evidence images | `apps/evidence`, `features/evidence`, "Evidence" in [domain.md](domain.md). |
+| Change floors, seats or plans | `apps/seating`, `features/seating`, `apps/common/images.py`, "Seats" in [domain.md](domain.md). |
 | Add an environment variable | `config/settings/base.py` (and `production.py` if it must be enforced), `backend/.env.example`, root `.env.example`, `compose.yaml` if a container needs it. |
 | Add a scheduled job | `apps/<app>/management/commands/`, the `cleanup` loop in `compose.yaml`. |
 | Add an end-to-end journey | `tests/e2e/*.spec.ts`, seed data in `tests/e2e/bootstrap.py`. |

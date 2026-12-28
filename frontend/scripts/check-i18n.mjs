@@ -44,6 +44,7 @@ const phase3Roots = [
   "features/planner",
   "features/seating",
   "features/endorsements",
+  "features/evidence",
   "features/work-in-office",
 ].map((part) => join(sourceDirectory, part));
 const literalAttributeAllowlist = new Set([

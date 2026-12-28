@@ -17,10 +17,12 @@
 | `apps.audit` | `AuditEvent` only. No views and no admin registration. |
 | `apps.seating` | `Floor`, `Seat`, `SeatBooking`, floor plan images, the seat map and the HR editor API. |
 | `apps.endorsements` | `Endorsement`, colleague search, the colleague's answers, summaries for owner and manager. |
+| `apps.evidence` | `EvidenceImage`, `EvidenceHold`, the private image endpoints and the retention purge. |
 
-`seating` and `endorsements` import `work_logs`, `accounts` and `audit`. `work_logs` imports `accounts`
-and `audit`. `accounts` refers to `work_logs.BaseLocation` by string. Keep that direction to avoid
-import cycles. The one call back, from `save_record` to `clear_tags`, is imported inside the function.
+`seating`, `endorsements` and `evidence` import `work_logs`, `accounts` and `audit`. `work_logs` imports
+`accounts` and `audit`. `accounts` refers to `work_logs.BaseLocation` by string. Keep that direction to
+avoid import cycles. The one call back, from `save_record` to `clear_tags`, is imported inside the
+function. `evidence` learns about deleted records from a `pre_delete` signal.
 
 Modules in `apps/work_logs`:
 
@@ -97,8 +99,8 @@ the membership ID.
 
 ## Scheduled work
 
-The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions`, `run_fiscal_jobs` and
-`purge_orphan_floor_plans` once a day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
+The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions`, `run_fiscal_jobs`,
+`purge_expired_evidence` and `purge_orphan_floor_plans` once a day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
 sends each person the Planner purge notice once, and finalizes periods past their cutoff. It never
 finalizes a reopened period, or one it did not see during the 14 days before the cutoff. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
 manual use.
@@ -106,20 +108,14 @@ There is no task queue; email is sent inside the web request. Sign-in, approval 
 language, or English and Vietnamese together when the person has not saved a preference (no
 `UserPreference` row, or the untouched default row that signing in creates).
 
-## Not built yet
+## Private files
 
-State at commit `54eb3ef`. Phase 4 to 6 work has started since, so check the code first. There was no
-evidence code in `backend/apps`, `backend/config` or `frontend/src`.
+Evidence photos and floor plans go through `apps.common.images.sanitize_image` into the `private` entry in
+`STORAGES` (a local folder, or S3 when `WIO_PRIVATE_S3_BUCKET` is set). Use `storages["private"]`, never the
+`default` storage. Containers run as non-root and their file system is not persistent.
 
-- Phase 4: no queue filters, no bulk actions, no manager-assignment API or frontend. `GET
-  /api/v1/approvals/<id>/` returns the employee's note, but the approvals page never calls it, so a
-  manager sees only "Note available".
-- Phase 5: built, see `apps.endorsements` above.
-- Phase 6: seats are built (`apps/seating`). No evidence models. The groundwork was being added, uncommitted, when this was
-  written: `apps/common/images.py` (`sanitize_image`), Pillow, `django-storages`, and a `private` entry
-  in `STORAGES` (a local folder, or S3 when `WIO_PRIVATE_S3_BUCKET` is set). Use
-  `storages["private"]`, never the `default` storage. Containers run as non-root and their file system
-  is not persistent.
+## Not built
+
 - DRF throttling is not configured. Existing limits count database rows, as in `OTPRequestView`.
 - The frontend sets no `Permissions-Policy` header. Browsers allow webcam access only on HTTPS or
   localhost.

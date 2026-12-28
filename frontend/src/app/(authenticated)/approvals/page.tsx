@@ -8,6 +8,7 @@ import {
   auditStateLabel,
 } from "@/features/work-in-office/audit-labels";
 import { EndorsementSummary } from "@/features/endorsements/endorsement-summary";
+import { EvidenceViewer } from "@/features/evidence/evidence-viewer";
 import { apiFetch } from "@/lib/api";
 import { responseDetail } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
@@ -553,6 +554,7 @@ export default function ApprovalsPage() {
                     </td>
                     <td>
                       <div className="space-y-3">
+                        <EvidenceViewer recordId={claim.id} />
                         {rejecting === claim.id ? (
                           <div className="flex flex-wrap gap-2">
                             <label>
@@ -737,6 +739,7 @@ export default function ApprovalsPage() {
               <article className="card bg-base-200 shadow-sm" key={claim.id}>
                 <div className="card-body gap-4">
                   <ClaimSummary claim={claim} copy={copy} language={language} />
+                  <EvidenceViewer recordId={claim.id} />
                   {assigning === claim.id ? (
                     <div className="flex flex-wrap items-end gap-3">
                       <label className="form-control min-w-56 flex-1">

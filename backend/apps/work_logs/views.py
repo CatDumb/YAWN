@@ -2,7 +2,15 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
-from django.db.models import Case, Exists, IntegerField, OuterRef, Value, When
+from django.db.models import (
+    Case,
+    Exists,
+    IntegerField,
+    OuterRef,
+    ProtectedError,
+    Value,
+    When,
+)
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import (
@@ -320,6 +328,10 @@ class WorkInOfficeDetailView(APIView):
         except RuntimeError:
             return Response(
                 {"detail": "Record changed. Reload latest state and retry."}, status=409
+            )
+        except ProtectedError:
+            return Response(
+                {"detail": "This draft is under a legal hold and cannot be deleted."}, status=400
             )
         except DjangoValidationError as error:
             return Response({"detail": error.messages[0]}, status=status.HTTP_400_BAD_REQUEST)

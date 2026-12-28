@@ -22,6 +22,7 @@ import { ApiError, userFacingError } from "../../lib/errors";
 import { HeldSeat } from "../seating/held-seat";
 import { tagAfterSave, type Colleague } from "../endorsements/api";
 import { ColleagueField } from "../endorsements/colleague-field";
+import { EvidenceEditor } from "../evidence/evidence-editor";
 
 type Props = {
   record?: WorkInOfficeRecord;
@@ -66,6 +67,7 @@ export function RecordForm({
   const [isConflict, setIsConflict] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUndoing, setIsUndoing] = useState(false);
+  const [isPhotoPending, setIsPhotoPending] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const workDateRef = useRef<HTMLInputElement>(null);
   const locationRef = useRef<HTMLSelectElement>(null);
@@ -99,10 +101,14 @@ export function RecordForm({
     else errorRef.current?.focus();
   }, [error, fieldErrors]);
 
-  async function save(mode: "draft" | "submit") {
+  async function save(mode: "draft" | "evidence" | "submit") {
     setError(null);
     setFieldErrors([]);
     setIsConflict(false);
+    if (isPhotoPending) {
+      setError(messagesFor(language).evidence.photoNotAttached);
+      return;
+    }
     setIsSaving(true);
     try {
       const saved = await saveWorkInOffice(
@@ -110,7 +116,7 @@ export function RecordForm({
           work_date: workDate,
           location_choice: choice || null,
           note,
-          save_as_draft: mode === "draft",
+          save_as_draft: mode !== "submit",
           version: record?.version,
         },
         record ? String(record.id) : undefined,
@@ -119,7 +125,7 @@ export function RecordForm({
       const taggingFailed = await tagAfterSave(saved, colleagues);
       router.replace(
         taggingFailed ??
-          (saved.approval_method === "self_approved"
+          (saved.approval_method === "self_approved" || mode === "evidence"
             ? `/work-in-office/${saved.id}`
             : `/work-in-office?saved=${saved.id}`),
       );
@@ -401,6 +407,15 @@ export function RecordForm({
         ) : null}
         {!record && choice === "in_office" ? (
           <ColleagueField onChange={setColleagues} value={colleagues} />
+        ) : null}
+        {choice === "in_office" ? (
+          <EvidenceEditor
+            onBusyChange={setIsSaving}
+            onPhotoPendingChange={setIsPhotoPending}
+            onSaveDraft={() => void save("evidence")}
+            recordId={record?.id}
+            saving={isSaving}
+          />
         ) : null}
         <div className="card-actions justify-between">
           {canSaveDraft ? (

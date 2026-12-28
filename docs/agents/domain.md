@@ -193,6 +193,22 @@ cover 3 to 4 days and leave a gap of 2.00.
 - Colleague search never returns an email address. People who share a name also get their base
   location, and only if that ties, the last letters of the part before "@".
 
+## Evidence
+
+- The owner adds or removes images while the record is `draft` or `rejected`: at most 3 per record, 20
+  uploads per hour (failed and removed ones count). The record `version` does not change.
+- Viewers: the owner; the manager in `approval_owner_snapshot`; HR of the company. Others get `404`. Anyone
+  but the owner sees an image only when it was stored before the last submission, by the owner or by an HR
+  override, and never on a `not_required` record. A legal hold does not grant viewing.
+- The retention deadline is never stored. `with_purge_after` in `apps/evidence/models.py` derives it from
+  the record's state and timestamps: 90 days after `approved_at`, `rejected_at` or expiry, 90 days after
+  the last change to a draft, at once for `not_required`, and none while a decision is open.
+- An upload commits its row first, then writes the file, then sets `stored_at`. A deletion commits
+  `delete_requested_at` first, then deletes the file, then sets `deleted_at`. The purge finishes either
+  one after an interruption. Rows stay after their file is gone.
+- An `EvidenceHold` keeps the images and blocks removal and draft deletion. It cannot bring back a deletion
+  that is already committed. Purge and hold both lock the record row first.
+
 ## Audit events
 
 `AuditEvent` in `apps/audit/models.py` has `actor`, `event_type`, `target_type`, `target_id` and
@@ -234,6 +250,11 @@ Written by current code:
   `endorsements.removed` (with `cause`). Their target is `endorsements.Endorsement`, not the record, so
   they never appear in a record timeline. The endorsement API returns only state and time from them.
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
+
+- Evidence: `evidence.image_added`, `evidence.image_removed` (by the owner), `evidence.image_deleted`
+  (file gone), `evidence.image_viewed` (by anyone but the owner), `evidence.hold_placed`,
+  `evidence.hold_released`. They target the image or hold, not the record, so employees and managers do
+  not see them or the hold reason in the record timeline.
 
 Legacy or migration only: `work_logs.self_approval_undone`,
 `work_logs.self_approval_migrated`, `work_logs.self_approval_migration_reverted`,

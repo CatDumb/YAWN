@@ -83,6 +83,26 @@ describe("RecordForm", () => {
     expect(screen.getByText("held seat 2026-07-22")).toBeVisible();
   });
 
+  it("saves a new record as a draft and opens it to add evidence", async () => {
+    saveWorkInOffice.mockResolvedValueOnce({ id: 8 });
+    render(<RecordForm />);
+    expect(screen.queryByText("Photos as evidence (optional)")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
+      target: { value: "in_office" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add photos (saves a draft)" }),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/work-in-office/8"),
+    );
+    expect(saveWorkInOffice).toHaveBeenCalledWith(
+      expect.objectContaining({ save_as_draft: true }),
+      undefined,
+      expect.any(String),
+    );
+  });
+
   it("keeps form input on a stale conflict", async () => {
     const conflict = new ApiError("Record changed.", 409);
     saveWorkInOffice.mockRejectedValueOnce(conflict);
@@ -112,6 +132,10 @@ describe("RecordForm", () => {
       ]),
     );
     render(<RecordForm />);
+    // The date is disabled, and cannot take focus, until the company date has loaded.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Work date")).toBeEnabled(),
+    );
     fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
       target: { value: "in_office" },
     });
@@ -126,7 +150,9 @@ describe("RecordForm", () => {
     expect(
       screen.getByText("Use plain text up to 500 characters."),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText(/^Work date/)).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Work date/)).toHaveFocus(),
+    );
     expect(screen.getByLabelText(/^Work date/)).toHaveAttribute(
       "aria-describedby",
       "wio-work-date-error",
