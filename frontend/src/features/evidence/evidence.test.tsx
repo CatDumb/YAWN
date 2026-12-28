@@ -40,7 +40,12 @@ function calls(method?: string) {
 }
 
 function editor(recordId: number | undefined = 5) {
-  const props = { onBusyChange: vi.fn(), onSaveDraft: vi.fn(), saving: false };
+  const props = {
+    onBusyChange: vi.fn(),
+    onPhotoPendingChange: vi.fn(),
+    onSaveDraft: vi.fn(),
+    saving: false,
+  };
   const view = render(<EvidenceEditor recordId={recordId} {...props} />);
   return { ...view, ...props };
 }
@@ -228,6 +233,27 @@ describe("webcam", () => {
     expect(late.track.stop).not.toHaveBeenCalled();
     allow(late.media);
     await waitFor(() => expect(late.track.stop).toHaveBeenCalled());
+  });
+
+  it("reports a photo as pending until it is attached, retaken or discarded", async () => {
+    getUserMedia.mockImplementation(async () => stream().media);
+    const { onPhotoPendingChange } = await openCamera();
+    const take = async () => {
+      await showPicture();
+      fireEvent.click(screen.getByRole("button", { name: "Take photo" }));
+      expect(onPhotoPendingChange).toHaveBeenLastCalledWith(true);
+    };
+    await take();
+    fireEvent.click(screen.getByRole("button", { name: "Retake" }));
+    expect(onPhotoPendingChange).toHaveBeenLastCalledWith(false);
+    await take();
+    fireEvent.click(screen.getByRole("button", { name: "Close camera" }));
+    expect(onPhotoPendingChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: "Use camera" }));
+    await take();
+    fireEvent.click(screen.getByRole("button", { name: "Attach photo" }));
+    expect(await screen.findByText("Photo added.")).toBeVisible();
+    expect(onPhotoPendingChange).toHaveBeenLastCalledWith(false);
   });
 
   it("stops and explains when the camera disappears", async () => {

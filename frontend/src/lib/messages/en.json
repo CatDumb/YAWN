@@ -468,8 +468,8 @@
   },
   "evidence": {
     "title": "Photos as evidence (optional)",
-    "privacyNote": "Only you, the manager who handles this claim, and HR can see these photos, and only after you submit. Their views are recorded. Photos are deleted 90 days after a decision or expiry, or sooner if you change your answer to not in office. HR can keep them longer for a legal reason.",
-    "saveFirst": "Photos belong to a saved record. Adding one saves this form as a draft first.",
+    "privacyNote": "Only you, the manager who handles this claim, and HR can see these photos, and only after you or HR submit the record. Their views are recorded. Photos are deleted 90 days after a decision or expiry, or sooner if you change your answer to not in office. HR can keep them longer for a legal reason.",
+    "saveFirst": "Photos belong to a saved record, so adding one saves this form as a draft first. Photos on a draft stay private until you or HR submit the record.",
     "saveDraftAndAdd": "Add photos (saves a draft)",
     "loading": "Loading photos",
     "noImages": "No photos attached.",
@@ -509,6 +509,11 @@
     "retry": "Try again",
     "viewEvidence": "View evidence",
     "hideEvidence": "Hide evidence",
-    "viewsRecorded": "Your view of each photo is recorded."
+    "viewsRecorded": "Your view of each photo is recorded.",
+    "photoNotAttached": "You took a photo but have not attached it. Attach it, or close the camera to discard it, then save again.",
+    "tooManyPixels": "This photo has too many pixels. The limit is 52 megapixels for JPEG and 16 for PNG or WebP."
+  },
+  "apiErrors": {
+    "draftHeld": "This draft is under a legal hold and cannot be deleted."
   }
 }

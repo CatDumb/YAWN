@@ -27,10 +27,13 @@ export function WebcamCapture({
   busy,
   onAttach,
   onCancel,
+  onPendingChange,
 }: {
   busy: boolean;
   onAttach: (photo: Blob) => void;
   onCancel: () => void;
+  /** Must be stable. True while a photo is taken but not attached. */
+  onPendingChange: (pending: boolean) => void;
 }) {
   const copy = messagesFor(languageFromDocument()).evidence;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -74,8 +77,13 @@ export function WebcamCapture({
   }, [attempt]);
 
   useEffect(() => {
-    if (photo) return () => URL.revokeObjectURL(photo.url);
-  }, [photo]);
+    if (!photo) return;
+    onPendingChange(true);
+    return () => {
+      URL.revokeObjectURL(photo.url);
+      onPendingChange(false);
+    };
+  }, [photo, onPendingChange]);
 
   function capture() {
     const video = videoRef.current;

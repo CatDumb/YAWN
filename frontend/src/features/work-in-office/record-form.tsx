@@ -68,6 +68,7 @@ export function RecordForm({ record, initialDate }: Props) {
   const [isConflict, setIsConflict] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUndoing, setIsUndoing] = useState(false);
+  const [isPhotoPending, setIsPhotoPending] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const workDateRef = useRef<HTMLInputElement>(null);
   const locationRef = useRef<HTMLSelectElement>(null);
@@ -104,6 +105,10 @@ export function RecordForm({ record, initialDate }: Props) {
     setError(null);
     setFieldErrors([]);
     setIsConflict(false);
+    if (isPhotoPending) {
+      setError(messagesFor(language).evidence.photoNotAttached);
+      return;
+    }
     setIsSaving(true);
     try {
       const saved = await saveWorkInOffice(
@@ -349,6 +354,7 @@ export function RecordForm({ record, initialDate }: Props) {
         {choice === "in_office" ? (
           <EvidenceEditor
             onBusyChange={setIsSaving}
+            onPhotoPendingChange={setIsPhotoPending}
             onSaveDraft={() => void save("evidence")}
             recordId={record?.id}
             saving={isSaving}

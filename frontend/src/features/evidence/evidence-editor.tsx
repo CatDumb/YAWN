@@ -24,6 +24,8 @@ type Props = {
   recordId?: number;
   /** The form blocks saving meanwhile, or a submission would discard the upload. */
   onBusyChange: (busy: boolean) => void;
+  /** The form refuses to save meanwhile, or the photo would be lost without a word. */
+  onPhotoPendingChange: (pending: boolean) => void;
   onSaveDraft: () => void;
   saving: boolean;
 };
@@ -32,6 +34,7 @@ type Props = {
 export function EvidenceEditor({
   recordId,
   onBusyChange,
+  onPhotoPendingChange,
   onSaveDraft,
   saving,
 }: Props) {
@@ -205,6 +208,7 @@ export function EvidenceEditor({
                   busy={saving}
                   onAttach={(photo) => void add(recordId, photo)}
                   onCancel={closeCamera}
+                  onPendingChange={onPhotoPendingChange}
                 />
               ) : null}
             </>

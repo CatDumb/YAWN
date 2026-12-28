@@ -27,6 +27,7 @@ export function problemMessage(code: unknown, copy: EvidenceCopy) {
     rate_limited: copy.rateLimited,
     stale: copy.recordChanged,
     too_large: copy.tooLarge,
+    too_many_pixels: copy.tooManyPixels,
   };
   return messages[String(code)];
 }

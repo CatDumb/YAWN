@@ -468,8 +468,8 @@
   },
   "evidence": {
     "title": "Ảnh minh chứng (không bắt buộc)",
-    "privacyNote": "Chỉ bạn, quản lý phụ trách yêu cầu này và bộ phận nhân sự xem được ảnh, và chỉ sau khi bạn gửi. Lượt xem của họ được ghi lại. Ảnh được xóa sau 90 ngày kể từ khi có quyết định hoặc yêu cầu hết hạn, hoặc sớm hơn nếu bạn đổi câu trả lời thành không ở văn phòng. Nhân sự có thể giữ ảnh lâu hơn vì lý do pháp lý.",
-    "saveFirst": "Ảnh phải gắn với bản ghi đã lưu. Khi bạn thêm ảnh, biểu mẫu này được lưu thành bản nháp trước.",
+    "privacyNote": "Chỉ bạn, quản lý phụ trách yêu cầu này và bộ phận nhân sự xem được ảnh, và chỉ sau khi bạn hoặc nhân sự gửi bản ghi. Lượt xem của họ được ghi lại. Ảnh được xóa sau 90 ngày kể từ khi có quyết định hoặc yêu cầu hết hạn, hoặc sớm hơn nếu bạn đổi câu trả lời thành không ở văn phòng. Nhân sự có thể giữ ảnh lâu hơn vì lý do pháp lý.",
+    "saveFirst": "Ảnh phải gắn với bản ghi đã lưu, nên khi bạn thêm ảnh, biểu mẫu này được lưu thành bản nháp trước. Ảnh trong bản nháp được giữ riêng tư cho đến khi bạn hoặc nhân sự gửi bản ghi.",
     "saveDraftAndAdd": "Thêm ảnh (lưu bản nháp)",
     "loading": "Đang tải ảnh",
     "noImages": "Chưa có ảnh nào.",
@@ -509,6 +509,11 @@
     "retry": "Thử lại",
     "viewEvidence": "Xem minh chứng",
     "hideEvidence": "Ẩn minh chứng",
-    "viewsRecorded": "Mỗi lượt xem ảnh của bạn đều được ghi lại."
+    "viewsRecorded": "Mỗi lượt xem ảnh của bạn đều được ghi lại.",
+    "photoNotAttached": "Bạn đã chụp ảnh nhưng chưa đính kèm. Hãy đính kèm ảnh, hoặc đóng máy ảnh để bỏ ảnh, rồi lưu lại.",
+    "tooManyPixels": "Ảnh này có quá nhiều điểm ảnh. Giới hạn là 52 megapixel với JPEG và 16 megapixel với PNG hoặc WebP."
+  },
+  "apiErrors": {
+    "draftHeld": "Bản nháp này đang được giữ lại vì lý do pháp lý nên không thể xóa."
   }
 }

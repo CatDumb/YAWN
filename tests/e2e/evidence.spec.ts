@@ -99,7 +99,9 @@ test("evidence from a file and a webcam reaches the manager and nobody else", as
   await page
     .getByLabel("Did you work in the office?")
     .selectOption("in_office");
-  await page.getByRole("button", { name: "Add photos (saves a draft)" }).click();
+  await page
+    .getByRole("button", { name: "Add photos (saves a draft)" })
+    .click();
   await expect(page).toHaveURL(/\/work-in-office\/\d+$/);
   const recordId = page.url().split("/").pop();
 
@@ -116,6 +118,13 @@ test("evidence from a file and a webcam reaches the manager and nobody else", as
   await page.getByRole("button", { name: "Take photo" }).click();
   await page.getByRole("button", { name: "Retake" }).click();
   await page.getByRole("button", { name: "Take photo" }).click();
+  for (const name of ["Submit record", "Save draft"]) {
+    await page.getByRole("button", { name }).click();
+    await expect(
+      page.getByText("You took a photo but have not attached it."),
+    ).toBeVisible();
+  }
+  await expect(page).toHaveURL(/\/work-in-office\/\d+$/);
   await page.getByRole("button", { name: "Attach photo" }).click();
   await expectLoaded(page, 2);
   const { states } = await watched();
