@@ -52,7 +52,8 @@ freezes the ledgers and purges Planner data. Repeating it is safe, and each pers
 Two kinds of period are never finalized automatically: those HR/admin reopened, and those the job did not
 see during the 14 days before their cutoff, such as old periods on the first run. Nobody was warned
 about the second kind, and expiry and purging cannot be undone. The job log names each one daily.
-Review it, then run `python manage.py finalize_fiscal_period <id>`.
+Review it, then use the Django Admin action **Finalize selected period after its cutoff**, or run
+`python manage.py finalize_fiscal_period <id>`.
 
 Release test: submit public request, approve in Admin, receive approval email, open homepage,
 request Gmail OTP, verify frontend session, wait 60 seconds, resend, then confirm logout and login

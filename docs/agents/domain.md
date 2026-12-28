@@ -83,8 +83,10 @@ exist, but no current code path creates a self-approved record. Managers and HR 
   calculated is skipped and listed in the step metadata; for an active member this is an error.
 - A final period blocks all WIO and approval writes. Only `reopen_fiscal_periods` can reopen it, with
   a reason. Finalizing again creates a linked successor revision. The daily job skips reopened periods,
-  so someone must run `finalize_fiscal_period <id>`. It also needs its own
-  `work_logs.finalization_scheduled` event, written in the 14 days before the cutoff.
+  so HR must use the Django Admin action `finalize_period`, or an operator must run
+  `finalize_fiscal_period <id>`. The job also needs its own `work_logs.finalization_scheduled` event,
+  written in the 14 days before the cutoff. The admin action requires a reason, and
+  `work_logs.period_finalized` then holds the actor and the reason.
 - Reports for a final period read the frozen ledger, not live records. New data that a frozen report
   must show has to be added to `_as_json_day` in `reports.py`, with a default for old revisions.
 

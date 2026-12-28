@@ -6,8 +6,7 @@ Confirmed in the code, or by running it, on 2026-12-28 unless marked as inferred
 
 These are present now. Check whether they are still there before relying on this list.
 
-1. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
-   does it. The same goes for periods that were past their cutoff before the daily job first ran.
+None known. Add new ones here.
 
 ## Backend
 
