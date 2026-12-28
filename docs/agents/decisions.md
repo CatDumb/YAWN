@@ -50,6 +50,7 @@ Running log for the Phase 3 to 6 build. Newest entries go at the end of each sec
 | 2026-12-28 | **Evidence retention beyond the plan:** photos on an unsent draft go 90 days after its last change. Photos on a record changed to Not in office go at the next daily purge. | Otherwise they would stay for ever. |
 | 2026-12-28 | **Image limits:** 5 MB, and 52 megapixels for JPEG or 16 for PNG and WebP. Floor plans have the same limits. | Two server processes must fit in ordinary memory. |
 | 2026-12-28 | **Seats:** retiring a seat or floor also releases today's booking. Past dates show only your own seat. Nobody is notified of a release. | Smallest behavior that keeps bookings correct and private. |
+| 2026-12-28 | CI checks commit titles except on merge commits. | Git writes merge titles itself, and rewriting pushed history is riskier. |
 
 ## Corrected tests
 
@@ -77,6 +78,10 @@ See [../hand-test.md](../hand-test.md).
   days do not count as covered, exactly as in the approved ratio. An employee with a balance can see a
   gap that no plan can close. Keep it, or leave the balance out of coverage?
 - **Declining an endorsement:** the plan did not mention it. Is it wanted?
+
+- **Security CI:** `dependency-audit` fails on CVE-2026-137940 in Pillow 13.0.0, which has no fixed release. It
+  needs `ImageMath` and a TIFF image; YAWN uses neither (`ALLOWED_FORMATS`). Ignore this one ID in
+  `security.yml` until a fix exists, or keep the check red?
 
 ## Known gaps
 

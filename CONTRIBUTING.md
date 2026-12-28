@@ -20,7 +20,7 @@ git config core.hooksPath .githooks
 ```
 
 The versioned `commit-msg` hook rejects nonconforming messages locally. Pull
-request CI validates every commit in the branch as well.
+request CI validates every commit in the branch as well, except merge commits.
 
 ## Releases
 

@@ -31,7 +31,7 @@ jobs:
             git log -1 --format=%B "$commit" > "$message_file"
             sh .githooks/commit-msg "$message_file"
             rm "$message_file"
-          done < <(git rev-list --reverse "$BASE_SHA..$HEAD_SHA")
+          done < <(git rev-list --reverse --no-merges "$BASE_SHA..$HEAD_SHA")
 
   backend:
     runs-on: ubuntu-latest
