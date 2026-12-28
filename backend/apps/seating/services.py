@@ -442,7 +442,15 @@ def save_plan(*, membership, floor_id, version, upload):
             height=height,
         )
     except BaseException:
-        _delete_plan_file(key)
+        # An interruption can also arrive after the commit, when the floor already uses the file.
+        # If that is unknown, leave the file: purge_orphan_floor_plans removes it when unused.
+        try:
+            in_use = Floor.objects.filter(plan_key=key).exists()
+        except Exception as error:
+            logger.error("floor_plan_check_failed", extra={"error_class": error.__class__.__name__})
+        else:
+            if not in_use:
+                _delete_plan_file(key)
         raise
 
 

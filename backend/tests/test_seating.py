@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from django.core.files.storage import storages
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import DatabaseError, IntegrityError, transaction
 from django.test import Client
@@ -447,6 +448,50 @@ def test_replacing_and_removing_a_plan_leaves_no_files(monkeypatch):
     assert stored_files() == []
     assert world.ann.client.get(MAP).json()["floor"]["plan"] is None
     assert world.ann.client.get(f"{FLOORS}{world.floor.pk}/plan/").status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+def test_interruption_after_commit_keeps_the_new_plan(monkeypatch):
+    world = World("yawn")
+    upload_plan(world, image_file("red"))
+
+    storage_class = type(storages["private"])
+    delete = storage_class.delete
+    calls = []
+
+    def abort_once(storage, name):
+        calls.append(name)
+        if len(calls) == 1:
+            raise SystemExit(1)  # What a gunicorn worker timeout raises.
+        delete(storage, name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage_class, "delete", abort_once)
+        with pytest.raises(SystemExit):
+            upload_plan(world, image_file("blue"))
+    world.floor.refresh_from_db()
+    assert world.floor.version == 3
+    assert storages["private"].exists(world.floor.plan_key)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_plan_file_stays_for_the_purge_when_its_use_is_unknown(monkeypatch):
+    world = World("yawn")
+
+    def fail(*args, **kwargs):
+        raise DatabaseError("boom")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(services, "_set_plan", fail)
+        patch.setattr(Floor.objects, "filter", fail)
+        with pytest.raises(DatabaseError):
+            services.save_plan(
+                membership=world.hr,
+                floor_id=world.floor.pk,
+                version=1,
+                upload=SimpleUploadedFile("plan.jpg", image_file().read()),
+            )
+    assert len(stored_files()) == 1
 
 
 @pytest.mark.django_db(transaction=True)
