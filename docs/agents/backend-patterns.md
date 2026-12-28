@@ -39,7 +39,7 @@ Paths are under `backend/`. Copy the named example.
 - Versions are `IntegerField(min_value=1)`: extend `VersionRequestSerializer`.
 - Plain-text fields reject HTML with `strip_tags(value) != value`, as in `validate_note`.
 - Validate query strings with a serializer when there is more than one filter:
-  `WorkInOfficeListQuerySerializer`. Use this for Phase 4 queue filters.
+  `WorkInOfficeListQuerySerializer`, `ApprovalFilterSerializer`.
 
 ## Views
 
@@ -76,13 +76,18 @@ ownership checks in the view and again, after locking, in the service. Example:
 
 ## Pagination
 
-DRF pagination is not configured. Three shapes exist:
+DRF pagination is not configured. Two shapes exist:
 
-- Array only, page size 50: `ApprovalQueueView`.
-- Array plus an `X-Has-Next` header: `ApprovalOwnershipQueueView`. Do not copy (see pitfalls).
+- Array plus an `X-Has-Next` header: `ApprovalQueueView`, `ApprovalOwnershipQueueView`.
 - `{"results": [...], "next_page": n | null}`: `audit_timeline_page`. Prefer this for new endpoints.
 
 Read the page number with `positive_page_number`.
+
+## Searching people
+
+Compare `fold_text` from `apps/common/text.py` on both sides, so "nguyen" finds "Nguyễn" on every
+database. Example: `_members_matching` in `approvals.py`. Never log the search text: query strings are
+already kept out of the gunicorn access log (`gunicorn.conf.py`) and Sentry (`drop_query_string`).
 
 ## Private files
 

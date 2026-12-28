@@ -29,6 +29,11 @@ Paths are under `frontend/src/`.
 - The shell applies the saved theme, language and motion (`lib/preferences.ts`) before it renders a page.
   The `system` theme sets no `data-theme`, so CSS follows the operating system.
 
+## Filters in the address
+
+`useQueryState` in `features/approvals/query-state.ts` keeps page and filters in the URL with the native
+history API, so back and reload work. Pages that use it need a `Suspense` boundary.
+
 ## API client and errors
 
 - Use `apiFetch` from `lib/api.ts` for every call. Never call `fetch` directly. Paths start with

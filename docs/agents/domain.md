@@ -122,6 +122,15 @@ Endorsements, evidence and seats must not change any of these numbers.
 - `ManagerAssignment` rows cannot overlap for one employee. After they start, only the end date can
   change, and only to today or later.
 - Queue order: claims from a reconciliation period first, then oldest submission. Page size is 50.
+- `approve_batch` approves up to 50 claims, each in its own transaction and in primary-key order. Each
+  item reports `approved`, `changed`, `refused` or `failed`. The page offers no undo after a batch.
+- Decision history (`decision_events`) reads the manager's own approve and reject audit events, not the
+  record state. `ended_by` names the first later event that ended the decision.
+- HR changes assignments in `assignments.py`. A new assignment is open-ended and ends the previous one
+  the day before. A current manager stays through today, so a replacement starts tomorrow at the
+  earliest; someone without a manager can get one from today. Upcoming assignments can be cancelled.
+- A claim uses the manager of its work date. A claim for yesterday, sent after a first assignment that
+  starts today, still goes to the ownership queue.
 
 ## Planner privacy
 
@@ -168,6 +177,8 @@ Written by current code:
 - Accounts: `accounts.user_disabled`, `accounts.user_enabled`, `accounts.access_request_approved`,
   `accounts.access_request_rejected`, `accounts.membership_deactivated`,
   `accounts.membership_reactivated`
+- Manager assignment page: `accounts.manager_assigned`, `accounts.manager_assignment_ended`,
+  `accounts.manager_assignment_cancelled`
 - Accounts admin forms (memberships, manager assignments, companies): `accounts.admin_saved`,
   `accounts.admin_deleted`
 - Record, employee: `work_logs.record_draft_saved`, `work_logs.record_draft_deleted`,

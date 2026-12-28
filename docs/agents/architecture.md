@@ -25,6 +25,7 @@ Modules in `apps/work_logs`:
 | --- | --- |
 | `services.py` | Clock, eligibility, snapshots, period lock, save/reject/reverse, audit helper, transition baseline. |
 | `approvals.py` | Manager and HR actions: approve, reject, undo, assign, expire. |
+| `assignments.py` | HR changes to manager assignments: assign, end, cancel. |
 | `lifecycle.py` | Moves fiscal periods between date-derived states. |
 | `finalization.py` | Expire, freeze and purge at cutoff. |
 | `ratio.py`, `reports.py` | Ratio ledger, report data, CSV, frozen revisions. |
@@ -71,7 +72,7 @@ Modules in `apps/work_logs`:
 | --- | --- | --- | --- |
 | Own WIO, planner, reports, profile | yes | yes | yes |
 | See and decide claims whose owner snapshot is their membership | no | yes | no |
-| Ownership queue, assign or reassign pending claims | no | no | yes |
+| Ownership queue, assign or reassign pending claims, manager assignments | no | no | yes |
 | Django Admin for policy, periods, overrides | no | no | yes, also needs `is_staff` |
 
 Django Admin uses its own checks: `AuditedAdmin` in `apps/work_logs/admin.py` and
@@ -105,9 +106,6 @@ use the saved language, or English and Vietnamese together when the person has n
 State at commit `54eb3ef`. Phase 4 to 6 work has started since, so check the code first. There was no
 endorsement, evidence, floor plan or seat code in `backend/apps`, `backend/config` or `frontend/src`.
 
-- Phase 4: no queue filters, no bulk actions, no manager-assignment API or frontend. `GET
-  /api/v1/approvals/<id>/` returns the employee's note, but the approvals page never calls it, so a
-  manager sees only "Note available".
 - Phase 5: no endorsement model, and no endpoint that lists colleagues. `ApprovalAssigneeView` lists
   managers for HR only.
 - Phase 6: no evidence or seat models. The groundwork was being added, uncommitted, when this was
