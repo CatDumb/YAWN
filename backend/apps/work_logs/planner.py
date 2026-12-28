@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils.html import strip_tags
 
 from apps.accounts.models import CompanyMembership, UserPreference
+from apps.audit.models import AuditEvent
 from apps.work_logs.models import (
     ApprovedLeave,
     CompanyHoliday,
@@ -21,6 +22,9 @@ from apps.work_logs.ratio import ratio_ledger
 from apps.work_logs.services import company_today, eligibility_reason
 
 logger = logging.getLogger("wio.planner")
+
+
+PLANNER_PURGE_NOTICE_EVENT = "work_logs.planner_purge_notified"
 
 
 class PlannerPurgeNotificationDeliveryError(Exception):
@@ -47,17 +51,25 @@ PLANNER_PURGE_EMAIL = {
 
 
 def notify_planner_purge(period):
-    """Notify affected users before purge without exposing private intention content."""
+    """Notify each affected user once, without exposing private intention content."""
+    notices = AuditEvent.objects.filter(
+        event_type=PLANNER_PURGE_NOTICE_EVENT,
+        target_type="work_logs.FiscalPeriod",
+        target_id=str(period.pk),
+    )
+    already_told = set(notices.values_list("metadata__membership_id", flat=True))
     employees = (
         CompanyMembership.objects.filter(
             company=period.company,
             intentions__date__range=(period.start_date, period.end_date),
         )
+        .exclude(pk__in=already_told)
         .select_related("user")
         .distinct()
         .order_by("pk")
     )
     sent = 0
+    failure = None
     for employee in employees:
         preference = UserPreference.objects.filter(user=employee.user).first()
         language = preference.language if preference else UserPreference.Language.ENGLISH
@@ -84,8 +96,17 @@ def notify_planner_purge(period):
                 "planner_purge_notification_failed",
                 extra={"error_class": error.__class__.__name__},
             )
-            raise PlannerPurgeNotificationDeliveryError from error
+            failure = error
+            continue
+        AuditEvent.objects.create(
+            event_type=PLANNER_PURGE_NOTICE_EVENT,
+            target_type="work_logs.FiscalPeriod",
+            target_id=str(period.pk),
+            metadata={"membership_id": employee.pk},
+        )
         sent += 1
+    if failure is not None:
+        raise PlannerPurgeNotificationDeliveryError from failure
     return {"notifications_sent": sent}
 
 

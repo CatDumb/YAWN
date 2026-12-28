@@ -112,9 +112,9 @@ Django creates `test_my_branch` and drops it afterwards. Use a name of your own,
 with one name collide. If `TEST_DATABASE_URL` or `DJANGO_SETTINGS_MODULE` is already set in your shell,
 a "local" run is not using SQLite.
 
-`tests/test_postgres_concurrency.py` sends two real requests at once: two decisions on one claim, and two
-submissions for one date. SQLite skips these tests. To run only them, add the file name to the command
-above. Copy its `race` helper for new locking code.
+`tests/test_postgres_concurrency.py` runs real simultaneous transactions: two decisions on one claim,
+two submissions for one date, and two companies advancing their periods. SQLite skips these tests. To
+run only them, add the file name to the command above. Copy its `race` helper for new locking code.
 
 | Topic | Difference |
 | --- | --- |

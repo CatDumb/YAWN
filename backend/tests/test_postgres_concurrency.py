@@ -1,6 +1,7 @@
 """Two real transactions at once. SQLite ignores row locks, so these need PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 
 import pytest
@@ -10,8 +11,8 @@ from django.utils import timezone
 
 from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
 from apps.audit.models import AuditEvent
-from apps.work_logs import approvals, services
-from apps.work_logs.models import WorkInOfficeRecord
+from apps.work_logs import approvals, lifecycle, services
+from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -107,3 +108,27 @@ def test_two_submissions_for_one_date_create_one_record(monkeypatch, pair):
     assert record.note == ("one" if statuses[0] == 201 else "two")
     assert record.version == 1
     assert AuditEvent.objects.filter(event_type="work_logs.record_submitted").count() == 1
+
+
+def test_two_companies_advance_at_once_without_deadlock(monkeypatch, db):
+    companies = [Company.objects.create(name=slug, slug=slug) for slug in ("a", "b")]
+    start = timezone.localdate() + timedelta(days=10)
+    for company in companies:
+        FiscalPeriod.objects.create(company=company, name="FY", start_date=start, end_date=start)
+    barrier = Barrier(2, timeout=20)
+    synchronize = lifecycle.synchronize_current_base_locations
+
+    def synchronize_together(**kwargs):
+        barrier.wait()  # Both transactions already hold their own company lock.
+        return synchronize(**kwargs)
+
+    monkeypatch.setattr(lifecycle, "synchronize_current_base_locations", synchronize_together)
+
+    def advance(company):
+        try:
+            return lifecycle.advance_fiscal_period_states(company=company)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(advance, companies)) == [0, 0]
