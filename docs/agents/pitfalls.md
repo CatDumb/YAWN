@@ -16,6 +16,9 @@ None known. Add new ones here.
   `approved` and forbids it otherwise.
 - **`str(ValidationError)` looks like `"['message']"`.** Never return it to users. Use
   `error.messages[0]`.
+- **Django attaches the request to 4xx and 5xx log records.** Its text includes the query string.
+  `RequestIdFilter` drops it; a new log handler needs that filter too.
+- **`ManagerAssignment.save()` and `delete()` lock the company first.** Lock nothing else before it.
 - **There are several clocks.** `current_time()` respects `WIO_FIXED_NOW`. Finalization, lifecycle, model
   validation and `report_for` call `timezone.now()` or `timezone.localdate()` directly. Under the
   end-to-end settings they disagree.

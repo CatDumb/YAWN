@@ -131,7 +131,8 @@ Endorsements, evidence and seats must not change any of these numbers.
 - `approve_batch` approves up to 50 claims, each in its own transaction and in primary-key order. Each
   item reports `approved`, `changed`, `refused` or `failed`. The page offers no undo after a batch.
 - Decision history (`decision_events`) reads the manager's own approve and reject audit events, not the
-  record state. `ended_by` names the first later event that ended the decision.
+  record state. `ended_by` names the first later event that ended the decision. `record_id` is null when
+  the claim no longer belongs to that manager; otherwise the page links its evidence and endorsements.
 - HR changes assignments in `assignments.py`. A new assignment is open-ended and ends the previous one
   the day before. A current manager stays through today, so a replacement starts tomorrow at the
   earliest; someone without a manager can get one from today. Upcoming assignments can be cancelled.

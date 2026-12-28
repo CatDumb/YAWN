@@ -87,7 +87,8 @@ Read the page number with `positive_page_number`.
 
 Compare `fold_text` from `apps/common/text.py` on both sides, so "nguyen" finds "Nguyễn" on every
 database. Example: `_members_matching` in `approvals.py`. Never log the search text: query strings are
-already kept out of the gunicorn access log (`gunicorn.conf.py`) and Sentry (`drop_query_string`).
+already kept out of the gunicorn access log (`gunicorn.conf.py`), application logs (`RequestIdFilter`) and
+Sentry (`drop_query_string`).
 
 ## Private files
 
