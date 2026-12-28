@@ -28,6 +28,12 @@ Paths are under `frontend/src/`.
   the session is gone, because a role denial also returns `403`.
 - The shell applies the saved theme, language and motion (`lib/preferences.ts`) before it renders a page.
   The `system` theme sets no `data-theme`, so CSS follows the operating system.
+- Every session end goes through `endSession` in `AppShell`: it unmounts the page, drops the account's
+  preference from this device and redirects. A page that logs out itself dispatches `yawn:signed-out` first.
+- Never put notes or other account data in `localStorage` or `sessionStorage`: it outlives the session on a
+  shared computer. Only `choosePreference` (the sign-in page) stores a choice that a later sign-in may upload.
+- The browser can restore a whole page on Back after logout. The shell hides itself on `pagehide` and
+  checks the session on `pageshow`. Development builds do not show this; test it with a production build.
 
 ## API client and errors
 
