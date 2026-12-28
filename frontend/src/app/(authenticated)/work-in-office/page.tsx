@@ -12,6 +12,7 @@ import {
   type WorkInOfficeRecord,
 } from "@/features/work-in-office/api";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { formatDay } from "@/lib/labels";
 
 type WorkInOfficeCopy = ReturnType<typeof messagesFor>["workInOffice"];
 
@@ -216,7 +217,7 @@ function WorkInOfficeIndex() {
                     href={`/work-in-office/${record.id}`}
                     key={record.id}
                   >
-                    {record.work_date}
+                    {formatDay(record.work_date)}
                     {copy.dateActionSeparator}
                     {record.review_state === "rejected"
                       ? copy.correctRejection
@@ -352,7 +353,7 @@ function WorkInOfficeIndex() {
                         }
                         key={record.id}
                       >
-                        <td>{record.work_date}</td>
+                        <td>{formatDay(record.work_date)}</td>
                         <td>{locationLabel(record.location_choice, copy)}</td>
                         <td>
                           {record.note ? (

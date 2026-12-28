@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/nextjs";
 
+import { apiMessage } from "./labels";
+
 export class ApiError<TField extends string = string> extends Error {
   constructor(
     message: string,
@@ -13,11 +15,10 @@ export class ApiError<TField extends string = string> extends Error {
 
 async function responseProblem<TField extends string>(
   response: Response,
-  fallback: string,
   allowedFields: readonly TField[] = [],
 ) {
   if (response.status < 400 || response.status >= 500) {
-    return { detail: fallback, fieldErrors: [] as TField[] };
+    return { detail: null, fieldErrors: [] as TField[] };
   }
 
   try {
@@ -41,15 +42,21 @@ async function responseProblem<TField extends string>(
       data.detail.trim()
     )
       return { detail: data.detail, fieldErrors };
-    return { detail: fallback, fieldErrors };
+    return { detail: null, fieldErrors };
   } catch {
     // Malformed API responses must not become user-facing technical errors.
   }
-  return { detail: fallback, fieldErrors: [] as TField[] };
+  return { detail: null, fieldErrors: [] as TField[] };
+}
+
+/** The API's own English text, for callers that translate it when they render. */
+export async function rawDetail(response: Response): Promise<string | null> {
+  return (await responseProblem(response)).detail;
 }
 
 export async function responseDetail(response: Response, fallback: string) {
-  return (await responseProblem(response, fallback)).detail;
+  const detail = await rawDetail(response);
+  return detail === null ? fallback : apiMessage(detail, fallback);
 }
 
 export async function apiErrorFromResponse<TField extends string = never>(
@@ -57,9 +64,9 @@ export async function apiErrorFromResponse<TField extends string = never>(
   fallback: string,
   allowedFields: readonly TField[] = [],
 ) {
-  const problem = await responseProblem(response, fallback, allowedFields);
+  const problem = await responseProblem(response, allowedFields);
   return new ApiError<TField>(
-    problem.detail,
+    problem.detail === null ? fallback : apiMessage(problem.detail, fallback),
     response.status,
     problem.fieldErrors,
   );

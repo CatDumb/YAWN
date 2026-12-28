@@ -61,8 +61,8 @@ describe("AppShell navigation", () => {
       response: new Response(null, { status: 200 }),
       user: manager,
     });
-    state.apiFetch.mockResolvedValue(
-      new Response(JSON.stringify({ count: 3 }), { status: 200 }),
+    state.apiFetch.mockImplementation(
+      async () => new Response(JSON.stringify({ count: 3 }), { status: 200 }),
     );
     state.logout.mockResolvedValue(new Response(null, { status: 204 }));
   });
@@ -165,10 +165,15 @@ describe("AppShell navigation", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Log out" }));
     await waitFor(() => expect(state.replace).toHaveBeenCalledWith("/"));
+    expect(screen.queryByText("Page content")).toBeNull();
 
+    cleanup();
+    renderShell();
     state.logout.mockResolvedValueOnce(new Response(null, { status: 500 }));
     fireEvent.click(
-      screen.getByRole("button", { name: /Account menu for Drawer Manager/ }),
+      await screen.findByRole("button", {
+        name: /Account menu for Drawer Manager/,
+      }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Log out" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(

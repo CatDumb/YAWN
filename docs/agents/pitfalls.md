@@ -6,13 +6,8 @@ Confirmed in the code, or by running it, on 2026-12-28 unless marked as inferred
 
 These are present now. Check whether they are still there before relying on this list.
 
-1. **The Administration link has no target in the frontend.** `AppShell` links to `/admin/` on the
-   frontend origin, and Next.js has no such route or rewrite. It works only behind a proxy that sends
-   `/admin/` to Django (inferred).
-2. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
+1. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
    does it. The same goes for periods that were past their cutoff before the daily job first ran.
-3. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
-   The API always returns `self_approval_applies: false`.
 
 ## Backend
 
@@ -51,12 +46,9 @@ These are present now. Check whether they are still there before relying on this
 
 ## Frontend
 
-- **Decision failures look the same.** The approvals page shows "Claim changed" for any failed response,
-  including `400`, `403` and `503`.
-- **Approval audit labels are partial.** `auditActionLabel` in the approvals page knows six events. Others
-  show as "Claim updated". The record detail page has its own, longer list.
-- **Backend messages are English.** 4xx `detail` text is shown unchanged to Vietnamese users. Map known
-  cases to message keys.
+- **Backend messages are English and have no codes.** The English `apiErrors` and `reasons` catalogs hold the exact
+  API text and act as lookup keys (`lib/labels.ts`). Vietnamese users see the generic fallback for any message that is
+  not listed, so add new employee-facing messages there. `labels.test.ts` fails when a listed text changes in Python.
 - **`new Date("YYYY-MM-DD")` is UTC.** Existing code adds `T00:00:00` for local display. Take today's date
   from `/api/v1/work-in-office/meta/`, not from the browser.
 - **i18n checks skip new feature folders** until they are added to `phase3Roots`.
@@ -87,7 +79,6 @@ The code is right in each row.
 | `phase_3_docs/overall.md` sections 4 and 9 | `/approvals` is for managers only. | HR also uses it, for claim ownership. |
 | `phase_3_docs/overall.md` section 18 | HR reads the audit trail in Django Admin. | `AuditEvent` is not registered there. |
 | `phase_3_docs/overall.md` section 20 | `/reports/ratio/`, `/reports/ratio/export/`, `/intentions/`. | `/reports/`, `/reports/csv/`, `/planner/`. |
-| `phase_3_docs/overall.md` sections 4 and 14 | Theme and language controls before sign-in; validation is translated. | The sign-in screens have neither control and are English. API messages and ledger reasons are English. |
 | `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs` and the API. | They do not. |
 | `ROADMAP.md` Phase 8 | Languages and theme switch are future work. | Built in Phase 3. |
 | `docs/testing.md` | `scripts/check.ps1` is the full local gate. | It skips `i18n:check` and end-to-end tests. |

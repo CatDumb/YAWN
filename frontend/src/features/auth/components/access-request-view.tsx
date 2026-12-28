@@ -3,17 +3,14 @@ import type { AuthFlow } from "../use-auth-flow";
 import { AuthShell } from "./auth-shell";
 
 export function AccessRequestView({ flow }: { flow: AuthFlow }) {
-  const { accessRequest, error, isSubmitting, showLogin } = flow;
+  const { accessRequest, copy, error, isSubmitting, showLogin } = flow;
 
   return (
     <AuthShell>
       <article className="card bg-base-200 shadow-sm">
         <div className="card-body gap-5 p-6 sm:p-8">
-          <h2 className="card-title">Request access</h2>
-          <p className="text-base-content/70">
-            HR/admin reviews access requests. If approved, we’ll email you
-            sign-in instructions.
-          </p>
+          <h2 className="card-title">{copy.requestAccess}</h2>
+          <p className="text-base-content/70">{copy.requestIntro}</p>
           {error ? (
             <div
               className="alert alert-error alert-vertical sm:alert-horizontal gap-2 text-sm"
@@ -28,39 +25,39 @@ export function AccessRequestView({ flow }: { flow: AuthFlow }) {
             onSubmit={accessRequest.submit}
           >
             <fieldset className="fieldset">
-              <legend className="fieldset-legend">First name</legend>
+              <legend className="fieldset-legend">{copy.firstName}</legend>
               <input
-                aria-label="First name"
+                aria-label={copy.firstName}
                 className="input w-full"
                 autoComplete="given-name"
                 maxLength={150}
                 name="first_name"
                 pattern=".*\S.*"
                 required
-                title="Enter a name with at least one non-space character."
+                title={copy.nameHint}
               />
             </fieldset>
             <fieldset className="fieldset">
-              <legend className="fieldset-legend">Last name</legend>
+              <legend className="fieldset-legend">{copy.lastName}</legend>
               <input
-                aria-label="Last name"
+                aria-label={copy.lastName}
                 className="input w-full"
                 autoComplete="family-name"
                 maxLength={150}
                 name="last_name"
                 pattern=".*\S.*"
                 required
-                title="Enter a name with at least one non-space character."
+                title={copy.nameHint}
               />
             </fieldset>
             <fieldset className="fieldset">
-              <legend className="fieldset-legend">Email</legend>
+              <legend className="fieldset-legend">{copy.email}</legend>
               <input
-                aria-label="Email"
+                aria-label={copy.email}
                 className="input w-full"
                 inputMode="email"
                 name="email"
-                placeholder="name@company.com"
+                placeholder={copy.emailPlaceholder}
                 required
                 type="email"
               />
@@ -77,10 +74,10 @@ export function AccessRequestView({ flow }: { flow: AuthFlow }) {
                       aria-hidden="true"
                       className="loading loading-spinner loading-xs"
                     />
-                    Sending request…
+                    {copy.sendingRequest}
                   </>
                 ) : (
-                  "Request access"
+                  copy.requestAccess
                 )}
               </button>
               <button
@@ -88,7 +85,7 @@ export function AccessRequestView({ flow }: { flow: AuthFlow }) {
                 onClick={showLogin}
                 type="button"
               >
-                Already approved? Sign in
+                {copy.alreadyApproved}
               </button>
             </div>
           </form>

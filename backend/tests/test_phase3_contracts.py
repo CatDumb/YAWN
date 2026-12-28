@@ -1598,7 +1598,7 @@ def test_rejection_email_uses_employee_language_and_omits_private_reason(db):
     )
 
     assert mail.outbox[0].subject == "Bản ghi làm việc tại văn phòng cần sửa"
-    assert f"ngày {today.isoformat()}" in mail.outbox[0].body
+    assert f"ngày {today:%d/%m/%Y}" in mail.outbox[0].body
     assert f"https://app.example.test/work-in-office/{record.pk}" in mail.outbox[0].body
     assert "Sensitive manager-only reason" not in mail.outbox[0].body
 
@@ -2616,6 +2616,9 @@ def test_report_dashboard_csv_and_frozen_revision_share_raw_denominator_fixture(
             "Review state",
             "Approval method",
             "Source",
+            "Assignment status",
+            "Rule version",
+            "Work location",
         ]
     )
     ledger_rows = csv_rows[header_index + 1 :]
@@ -2872,7 +2875,7 @@ def test_dashboard_ratio_keeps_verified_progress_when_future_projection_has_poli
 
 def test_csv_escapes_dynamic_formula_cells():
     report = {
-        "period": SimpleNamespace(name="=danger", pk=1, state="active"),
+        "period": SimpleNamespace(name="=danger", pk=1, derived_state="active"),
         "revision": None,
         "ledger": [
             {
@@ -2896,7 +2899,7 @@ def test_csv_escapes_dynamic_formula_cells():
 
 def test_csv_localizes_vietnamese_metadata_and_values():
     report = {
-        "period": SimpleNamespace(name="FY26", pk=1, state="reconciliation"),
+        "period": SimpleNamespace(name="FY26", pk=1, derived_state="reconciliation"),
         "revision": None,
         "ledger": [
             {

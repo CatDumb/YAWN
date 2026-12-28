@@ -1,13 +1,20 @@
 import logging
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from django.core.exceptions import ValidationError
 from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.work_logs.reports import csv_response, period_for, report_for
+from apps.work_logs.models import FiscalPeriod
+from apps.work_logs.reports import (
+    corrected_revision,
+    csv_response,
+    period_for,
+    remaining_eligible_days,
+    report_for,
+)
 from apps.work_logs.services import company_today
 from apps.work_logs.views import membership_for
 
@@ -15,7 +22,7 @@ logger = logging.getLogger("wio.reports")
 
 
 def selected_range(request, membership):
-    today = company_today()
+    today = company_today(membership.company)
     if "start_date" not in request.query_params and "end_date" not in request.query_params:
         period = period_for(membership.company, today)
         return period.start_date, min(today, period.end_date)
@@ -28,6 +35,27 @@ def selected_range(request, membership):
         )
     except ValueError as error:
         raise ValidationError("Report dates must use ISO format YYYY-MM-DD.") from error
+
+
+def period_choices(company):
+    """Everything the client needs to offer another period, month or range."""
+    today = company_today(company)
+    periods = FiscalPeriod.objects.filter(company=company, start_date__lte=today).select_related(
+        "company"
+    )
+    return {
+        "company_date": today,
+        "periods": [
+            {
+                "id": period.pk,
+                "name": period.name,
+                "state": period.derived_state,
+                "start_date": period.start_date,
+                "end_date": period.end_date,
+            }
+            for period in periods
+        ],
+    }
 
 
 def error_detail(error):
@@ -51,8 +79,15 @@ class ReportView(APIView):
         try:
             start, end = selected_range(request, membership)
             report = report_for(employee=membership, start_date=start, end_date=end)
+            remaining = remaining_eligible_days(membership, report["period"])
         except ValidationError as error:
-            return Response({"detail": error_detail(error)}, status=400)
+            return Response(
+                {
+                    "detail": error_detail(error),
+                    **period_choices(membership.company),
+                },
+                status=400,
+            )
         except Exception as error:
             return safe_failure_response(
                 "Report is temporarily unavailable. Try again later.",
@@ -73,6 +108,11 @@ class ReportView(APIView):
                 "percentage": str(report["percentage"])
                 if report["percentage"] is not None
                 else None,
+                "unrounded_percentage": str(
+                    (report["ratio"] * 100).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+                )
+                if report["ratio"] is not None
+                else None,
                 "self_submitted_ratio_display": report["self_submitted_ratio_display"],
                 "self_submitted_percentage": str(report["self_submitted_percentage"])
                 if report["self_submitted_percentage"] is not None
@@ -86,8 +126,14 @@ class ReportView(APIView):
                 "ratio_display": report["ratio_display"],
                 "pending_count": report["pending_count"],
                 "pending_assignment_count": report["pending_assignment_count"],
+                "remaining_eligible_days": remaining,
+                "timezone": membership.company.timezone,
+                **period_choices(membership.company),
+                "period_id": report["period"].pk,
                 "period_state": report["period"].derived_state,
+                "reconciliation_cutoff": report["period"].reconciliation_cutoff,
                 "revision": report["revision"].revision if report["revision"] else None,
+                "corrects_revision": corrected_revision(report),
                 "baseline_included": report["baseline_included"],
                 "start_date": start,
                 "end_date": end,

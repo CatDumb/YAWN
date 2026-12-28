@@ -7,6 +7,7 @@ from django.core.mail import send_mail
 from django.db import transaction
 
 from apps.accounts.models import CompanyMembership, User, UserPreference
+from apps.accounts.services import localized_email, saved_language
 from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 from apps.work_logs.services import (
     audit_record,
@@ -23,30 +24,28 @@ class RejectionEmailDeliveryError(Exception):
 
 
 REJECTION_EMAIL = {
-    UserPreference.Language.ENGLISH: {
-        "subject": "Your work-in-office record needs correction",
-        "message": ("Your {date} work-in-office record is Rejected. Open {url} to correct it."),
-    },
-    UserPreference.Language.VIETNAMESE: {
-        "subject": "Bản ghi làm việc tại văn phòng cần sửa",
-        "message": (
-            "Bản ghi làm việc tại văn phòng ngày {date} của bạn bị từ chối. Mở {url} để sửa."
-        ),
-    },
+    UserPreference.Language.ENGLISH: (
+        "Your work-in-office record needs correction",
+        "Your work-in-office record for {date:%B} {date.day}, {date.year} was rejected. "
+        "Open {url} to correct it.",
+    ),
+    UserPreference.Language.VIETNAMESE: (
+        "Bản ghi làm việc tại văn phòng cần sửa",
+        "Bản ghi làm việc tại văn phòng ngày {date:%d/%m/%Y} của bạn bị từ chối. Mở {url} để sửa.",
+    ),
 }
 
 
 def send_rejection_email(record):
-    preference = UserPreference.objects.filter(user=record.employee.user).first()
-    language = preference.language if preference else UserPreference.Language.ENGLISH
-    copy = REJECTION_EMAIL.get(language, REJECTION_EMAIL[UserPreference.Language.ENGLISH])
+    recipient = record.employee.user.email
+    subject, message = localized_email(REJECTION_EMAIL, saved_language(recipient))
     url = f"{settings.WIO_APP_URL}/work-in-office/{record.pk}"
     try:
         send_mail(
-            subject=copy["subject"],
-            message=copy["message"].format(date=record.work_date.isoformat(), url=url),
+            subject=subject,
+            message=message.format(date=record.work_date, url=url),
             from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[record.employee.user.email],
+            recipient_list=[recipient],
             fail_silently=False,
         )
     except Exception as error:
