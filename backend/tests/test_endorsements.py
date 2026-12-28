@@ -188,6 +188,20 @@ def test_colleague_sees_only_name_date_and_location_and_only_after_submission(te
     assert as_user(team.colleague).get(claim).status_code == 403
 
 
+def test_a_tag_left_behind_by_a_direct_write_stays_hidden(team):
+    record = save(team.owner)
+    tag(team.owner, record, team.colleague)
+    records = WorkInOfficeRecord.objects.filter(pk=record.pk)
+
+    records.update(location_choice="not_in_office")
+    assert requests_of(team.colleague) == []
+    records.update(location_choice="in_office")
+    assert len(requests_of(team.colleague)) == 1
+    other = Company.objects.create(name="Other", slug="other")
+    CompanyMembership.objects.filter(pk=team.owner.pk).update(company=other)
+    assert requests_of(team.colleague) == []
+
+
 def test_owner_without_a_name_is_not_shown_by_email(team):
     team.owner.user.first_name = team.owner.user.last_name = ""
     team.owner.user.save()
@@ -247,6 +261,84 @@ def test_unanswered_request_leaves_the_count_when_the_period_closes(team, period
     assert tag(team.owner, record, team.hr).status_code == 400
     url = f"/api/v1/work-in-office/{record.pk}/endorsements/{Endorsement.objects.get().pk}/"
     assert as_user(team.owner).delete(url).status_code == 400
+
+
+def test_a_period_finalized_again_is_closed_again(team, period):
+    record = save(team.owner)
+    tag(team.owner, record, team.colleague)
+    endorsement = Endorsement.objects.get()
+    pass_cutoff(period)
+    run_finalization(period.pk)
+    work_logs.reopen_fiscal_periods(
+        period_ids=[period.pk], actor=team.hr.user, reason="Late correction"
+    )
+    assert count_of(team.colleague) == 1
+    run_finalization(period.pk)
+
+    period.refresh_from_db()
+    assert period.state == "final"
+    assert period.reopened_at is not None
+    assert count_of(team.colleague) == 0
+    assert requests_of(team.colleague)[0]["can_answer"] is False
+    assert answer(team.colleague, endorsement.pk, "endorse").status_code == 400
+
+
+def test_owner_controls_close_with_the_period(team, period):
+    record = save(team.owner)
+    tag(team.owner, record, team.colleague)
+    url = f"/api/v1/work-in-office/{record.pk}/endorsements/"
+
+    def controls():
+        body = as_user(team.owner).get(url).json()
+        return body["can_tag"], body["results"][0]["can_remove"]
+
+    assert controls() == (True, True)
+    pass_cutoff(period)
+    record.refresh_from_db()
+    assert record.review_state == "pending"
+    assert controls() == (False, False)
+
+
+def test_a_closed_period_of_another_company_changes_nothing(team, period):
+    other = Company.objects.create(name="Other", slug="other")
+    FiscalPeriod.objects.create(
+        company=other,
+        name="Closed",
+        start_date=period.start_date,
+        end_date=period.end_date,
+        state=FiscalPeriod.State.FINAL,
+    )
+    record = save(team.owner)
+    body = tag(team.owner, record, team.colleague).json()
+
+    assert (body["can_tag"], body["results"][0]["can_remove"]) == (True, True)
+    assert count_of(team.colleague) == 1
+    assert requests_of(team.colleague)[0]["can_answer"] is True
+
+
+@pytest.mark.parametrize("action", ["tag", "remove", "answer"])
+def test_actor_deactivated_after_the_first_check_changes_nothing(team, monkeypatch, action):
+    record = save(team.owner)
+    tag(team.owner, record, team.colleague)
+    endorsement = Endorsement.objects.get()
+    actor = team.colleague if action == "answer" else team.owner
+    url = f"/api/v1/work-in-office/{record.pk}/endorsements/{endorsement.pk}/"
+
+    def deactivate_first(**kwargs):
+        CompanyMembership.objects.filter(pk=actor.pk).update(is_active=False)
+        return work_logs.lock_wio_period(**kwargs)
+
+    monkeypatch.setattr(endorsements, "lock_wio_period", deactivate_first)
+    response = {
+        "tag": lambda: tag(team.owner, record, team.hr),
+        "remove": lambda: as_user(team.owner).delete(url),
+        "answer": lambda: answer(team.colleague, endorsement.pk, "endorse"),
+    }[action]()
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "An active company membership is required."
+    assert list(Endorsement.objects.values_list("pk", "state")) == [(endorsement.pk, "requested")]
+    assert AuditEvent.objects.filter(event_type__startswith="endorsements.").count() == 1
 
 
 def test_colleague_may_decline_a_request(team):
@@ -498,6 +590,27 @@ def test_request_list_pages_and_puts_unanswered_first(team, monkeypatch):
     assert [row["id"] for row in second["results"]] == [newest.pk]
     assert second["next_page"] is None
     assert as_user(team.colleague).get("/api/v1/endorsements/?page=0").status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("role", "path"),
+    [
+        ("colleague", "endorsements/"),
+        ("owner", "work-in-office/{pk}/timeline/"),
+        ("manager", "approvals/"),
+        ("manager", "approvals/{pk}/timeline/"),
+        ("hr", "approvals/ownership/"),
+        ("hr", "approvals/pending-assignment/"),
+    ],
+)
+def test_page_numbers_have_an_upper_bound(team, role, path):
+    url = "/api/v1/" + path.format(pk=save(team.owner).pk)
+    client = as_user(getattr(team, role))
+    assert client.get(url, {"page": 100_000}).status_code == 200
+    for page in (100_001, 10**20):
+        response = client.get(url, {"page": page})
+        assert response.status_code == 400
+        assert response.json() == {"detail": "page must be a positive integer."}
 
 
 def test_unexpected_failure_is_a_safe_503(team, monkeypatch, caplog):

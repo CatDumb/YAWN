@@ -47,6 +47,8 @@ from apps.work_logs.services import company_today, save_record, undo_self_approv
 
 logger = logging.getLogger("wio.work_logs")
 AUDIT_PAGE_SIZE = 50
+# Far past any real list, and small enough that the row offset fits every database.
+MAX_PAGE = 100_000
 APPROVAL_PAGE_PARAMETER = OpenApiParameter(
     name="page",
     type={"type": "integer", "minimum": 1},
@@ -89,7 +91,7 @@ def positive_page_number(raw_page):
         page = int(raw_page or 1)
     except (TypeError, ValueError) as error:
         raise DjangoValidationError("page must be a positive integer.") from error
-    if page < 1:
+    if not 1 <= page <= MAX_PAGE:
         raise DjangoValidationError("page must be a positive integer.")
     return page
 
