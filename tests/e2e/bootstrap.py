@@ -68,6 +68,17 @@ def bootstrap() -> None:
             last_name="Vietnamese",
         ),
     )
+    # The manager journey starts without an assignment; HR creates it in the browser.
+    for email, first_name, last_name, role in (
+        ("e2e.hr@example.com", "E2E", "HR", CompanyMembership.Role.HR_ADMIN),
+        ("e2e.unassigned@example.com", "Nguyễn", "Đặng", CompanyMembership.Role.EMPLOYEE),
+    ):
+        CompanyMembership.objects.create(
+            company=company,
+            is_active=True,
+            role=role,
+            user=User.objects.create_user(email=email, first_name=first_name, last_name=last_name),
+        )
     ManagerAssignment.objects.create(
         employee=employee,
         manager=manager,

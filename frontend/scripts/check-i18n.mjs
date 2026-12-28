@@ -40,7 +40,9 @@ const phase3Roots = [
   "app/(authenticated)",
   "app/global-error.tsx",
   "features/app-shell",
+  "features/approvals",
   "features/auth",
+  "features/manager-assignments",
   "features/planner",
   "features/work-in-office",
 ].map((part) => join(sourceDirectory, part));

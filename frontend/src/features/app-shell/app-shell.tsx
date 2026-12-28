@@ -12,6 +12,7 @@ import {
   Settings,
   ShieldCheck,
   UserRound,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -367,6 +368,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       count: approvalCount,
                     }),
                   )
+                : null}
+              {canAdmin
+                ? renderNavigationItem({
+                    href: "/manager-assignments",
+                    icon: UsersRound,
+                    label: copy.shell.managerAssignments,
+                  })
                 : null}
               {canAdmin
                 ? renderNavigationItem({
