@@ -366,7 +366,6 @@
     "savedCount": "{count} private intention(s) saved. They do not change verified credit.",
     "loadIntentionsFailed": "Unable to load private intentions.",
     "coverageFailed": "Unable to calculate plan coverage.",
-    "deleteChanged": "This intention changed and was not deleted. Check it, then try again.",
     "deleteScheduled": "Intention removed. Undo is available for five seconds.",
     "deleteUndone": "Deletion undone.",
     "editChanged": "This intention changed. Select its day again to load the latest version.",
@@ -396,7 +395,8 @@
     "noUpcomingIntentions": "No upcoming intentions.",
     "deleted": "Intention deleted.",
     "close": "Close",
-    "deleteDay": "Delete this day"
+    "deleteDay": "Delete this day",
+    "deleteFailed": "{date}: this intention was not deleted. It may have changed. Check it, then try again."
   },
   "workInOffice": {
     "stateDraft": "Draft",

@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('work_logs', '0010_repair_company_local_cutoffs'),
+        ('work_logs', '0011_remove_orphaned_intention_series'),
     ]
 
     operations = [

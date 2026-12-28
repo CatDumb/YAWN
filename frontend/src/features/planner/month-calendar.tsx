@@ -93,6 +93,8 @@ export function MonthCalendar({
   }, [activeDate]);
 
   function onKeyDown(event: KeyboardEvent, date: string) {
+    // Leave browser shortcuts alone, such as Alt+Left to go back.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const weekday = (new Date(`${date}T00:00:00`).getDay() - weekStart + 7) % 7;
     const moves: Record<string, (() => string) | undefined> = {
       ArrowLeft: () => addDays(date, -1),

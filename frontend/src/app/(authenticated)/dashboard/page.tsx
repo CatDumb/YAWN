@@ -23,6 +23,7 @@ import { apiFetch } from "@/lib/api";
 import { apiErrorFromResponse, userFacingError } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
 import { apiMessage, periodStateLabel } from "@/lib/labels";
+import { useLatestRequest } from "@/lib/use-latest-request";
 
 type DashboardCopy = ReturnType<typeof messagesFor>["dashboard"];
 
@@ -141,6 +142,7 @@ export default function DashboardPage() {
   const [selectedMonth, setSelectedMonth] = useState("");
   const [companyDateError, setCompanyDateError] = useState<string | null>(null);
   const [companyDateLoading, setCompanyDateLoading] = useState(true);
+  const begin = useLatestRequest();
   const request = useCallback(
     async <T,>(
       path: string,
@@ -151,6 +153,8 @@ export default function DashboardPage() {
     ) => {
       const moduleUnavailable =
         messagesFor(language).dashboard.moduleUnavailable;
+      const isLatest = begin(path.split("?")[0]);
+      const isCurrent = () => isLatest() && !signal?.aborted;
       setLoading(true);
       setError(null);
       try {
@@ -160,15 +164,15 @@ export default function DashboardPage() {
         if (!response.ok)
           throw await apiErrorFromResponse(response, moduleUnavailable);
         const payload = (await response.json()) as T;
-        if (!signal?.aborted) setValue(payload);
+        if (isCurrent()) setValue(payload);
       } catch (error) {
-        if (signal?.aborted) return;
+        if (!isCurrent()) return;
         setError(userFacingError(error, moduleUnavailable));
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     },
-    [language],
+    [begin, language],
   );
   const monthQuery = selectedMonth
     ? `?year=${selectedMonth.slice(0, 4)}&month=${selectedMonth.slice(5, 7)}`

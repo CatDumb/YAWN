@@ -438,6 +438,14 @@ def save_intentions(
 @transaction.atomic
 def purge_intentions_for_period(period):
     """Remove private contents only after all fiscal finalization steps can commit."""
+    # Planner writes lock the membership before its intentions, so take the memberships first here
+    # too. The order matches the bulk membership actions in the admin.
+    list(
+        CompanyMembership.objects.select_for_update(no_key=True)
+        .filter(company=period.company)
+        .order_by("user_id", "pk")
+        .values_list("pk", flat=True)
+    )
     occurrences = WorkIntentionOccurrence.objects.filter(
         employee__company=period.company,
         date__range=(period.start_date, period.end_date),
