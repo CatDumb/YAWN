@@ -15,8 +15,8 @@ These are present now. Check whether they are still there before relying on this
   a direct `save()` or `.update()` changes an approved record. Go through the services.
 - **Changing the review state must keep `approval_method` in step.** A check constraint requires it for
   `approved` and forbids it otherwise.
-- **`str(ValidationError)` looks like `"['message']"`.** The planner's preview and create views return
-  this form to users. Use `error.messages[0]`.
+- **`str(ValidationError)` looks like `"['message']"`.** Never return it to users. Use
+  `error.messages[0]`.
 - **There are several clocks.** `current_time()` respects `WIO_FIXED_NOW`. Finalization, lifecycle, model
   validation and `report_for` call `timezone.now()` or `timezone.localdate()` directly. Under the
   end-to-end settings they disagree.

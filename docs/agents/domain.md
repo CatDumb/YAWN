@@ -134,6 +134,27 @@ Endorsements, evidence and seats must not change any of these numbers.
 - Intentions never add ratio credit and never appear in reports or CSV.
 - Changes write no `AuditEvent`. Only the purge notice does, without content. Logs contain only an error class.
 - Finalization deletes them.
+- Every save creates a series that holds the note, even for one date. A series is deleted with its last
+  occurrence (`delete_empty_series`).
+- Planner writes lock the employee's membership row first (`lock_planner`), so two saves for the same
+  date cannot collide.
+
+## Plan coverage
+
+`projection` in `planner.py` counts whole office days over the full active period. It never changes the
+verified ratio.
+
+- An **open date** is an eligible date from company today to the period end without an approved record.
+- **Approved days** is the approved credit in the period, exactly as in the verified ratio.
+- **Minimum covered days** is approved days plus open dates with a Firm Office intention.
+- **Maximum covered days** is the minimum plus open dates with a Flexible Office intention.
+- **Expected** is the raw sum of expected fractions for the whole period. It is not rounded.
+- **Gap** is expected minus maximum covered days, never below zero.
+- **Unplanned eligible days** are open dates without any intention. Home counts as planned.
+
+Past and excluded intentions count for nothing. Pending claims are not covered days until approved.
+Example: 10 eligible days at 0.60 expect 6.00. One approved day, two Firm days and one Flexible day
+cover 3 to 4 days and leave a gap of 2.00.
 
 ## Audit events
 

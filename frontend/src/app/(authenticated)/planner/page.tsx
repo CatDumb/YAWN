@@ -1,12 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import { coverageSentence, type Projection } from "@/features/planner/coverage";
+import {
+  type EditScope,
+  type Intention,
+  IntentionEditor,
+  intentionLine,
+} from "@/features/planner/intention-editor";
+import {
+  IntentionFields,
+  type IntentionValues,
+} from "@/features/planner/intention-fields";
+import { MonthCalendar } from "@/features/planner/month-calendar";
+import {
+  dateReason,
+  formatDate,
+  type HeatmapDay,
+} from "@/features/work-in-office/heatmap";
 import { apiFetch } from "@/lib/api";
-import { responseDetail } from "@/lib/errors";
+import { responseDetail, userFacingError } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
-import { formatDay, reasonLabel } from "@/lib/labels";
 
 type PreviewDay = {
   date: string;
@@ -14,52 +31,91 @@ type PreviewDay = {
   existing: boolean;
   reason: string | null;
 };
-type Intention = {
-  id: number;
-  date: string;
-  location: string;
-  commitment: string;
-  note: string;
-  excluded_reason: string;
-  series_id: number | null;
-  version: number;
-};
 type PlannerPreference = {
   planner_location: "" | "office" | "home";
   planner_commitment: "" | "firm" | "flexible";
+  week_start: 0 | 1;
 };
 type CompanyContext = {
   company_date: string;
+  fiscal_period?: { end_date: string } | null;
 };
-type Projection = {
-  period_name: string;
-  expected_fraction_sum: string;
-  minimum_planned_fraction: string;
-  maximum_planned_fraction: string;
-  gap_after_maximum: string;
-  firm_office_days: number;
-  flexible_office_days: number;
-  unplanned_eligible_days: number;
-};
+type Mode = "single" | "bulk" | "recurring";
 
-type PlannerCopy = ReturnType<typeof messagesFor>["planner"];
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function locationLabel(value: string, copy: PlannerCopy) {
-  if (value === "office") return copy.office;
-  if (value === "home") return copy.home;
-  return value;
+// The delete must still leave the browser when the employee closes or leaves the page.
+function deleteRequest(intention: Intention) {
+  return apiFetch(
+    `/api/v1/planner/${intention.id}/?version=${intention.version}`,
+    { method: "DELETE", keepalive: true },
+  );
 }
 
-function commitmentLabel(value: string, copy: PlannerCopy) {
-  if (value === "firm") return copy.firm;
-  if (value === "flexible") return copy.flexible;
-  return value;
-}
-
-export default function PlannerPage() {
-  const language = languageFromDocument();
+function Planner() {
+  const requestedDate = useSearchParams()?.get("date") ?? "";
+  const [language] = useState(languageFromDocument);
   const copy = messagesFor(language).planner;
-  const weekdays = [
+  const dayCopy = messagesFor(language).dashboard;
+  const [today, setToday] = useState("");
+  const [periodEnd, setPeriodEnd] = useState<string | undefined>();
+  const [companyDateError, setCompanyDateError] = useState<string | null>(null);
+  const [companyDateLoading, setCompanyDateLoading] = useState(true);
+  const [weekStart, setWeekStart] = useState<0 | 1>(1);
+  const [month, setMonth] = useState("");
+  const [monthDays, setMonthDays] = useState<HeatmapDay[]>([]);
+  const [monthError, setMonthError] = useState(false);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [pickingEnd, setPickingEnd] = useState(false);
+  const [mode, setMode] = useState<Mode>("single");
+  const [values, setValues] = useState<IntentionValues>({
+    location: "",
+    commitment: "",
+    note: "",
+  });
+  const [selectedWeekdays, setSelectedWeekdays] = useState<number[]>([]);
+  const [replace, setReplace] = useState(false);
+  const [preview, setPreview] = useState<PreviewDay[] | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [message, setMessage] = useState<{
+    text: string;
+    failed: boolean;
+  } | null>(null);
+  const [intentions, setIntentions] = useState<Intention[]>([]);
+  const [intentionsFailed, setIntentionsFailed] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Intention | null>(null);
+  const [projection, setProjection] = useState<Projection | null>(null);
+  const [projectionError, setProjectionError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Intention | null>(null);
+  const unsentDelete = useRef<Intention | null>(null);
+  const openOnLoad = useRef(requestedDate);
+  const panelRef = useRef<HTMLElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+
+  const visibleIntentions = intentions.filter(
+    (item) => item.id !== pendingDelete?.id,
+  );
+  const upcoming = visibleIntentions.filter((item) => item.date >= today);
+  const planByDate = new Map(
+    visibleIntentions.map((item) => [item.date, item]),
+  );
+  // This calendar shows plans only, so work records are left out.
+  const days = new Map(
+    monthDays.map((day) => {
+      const plan = planByDate.get(day.date);
+      return [
+        day.date,
+        {
+          ...day,
+          review_state: null,
+          intention: plan?.location ?? null,
+          commitment: (plan?.commitment ?? null) as HeatmapDay["commitment"],
+        },
+      ];
+    }),
+  );
+  const weekdayLabels = [
     copy.mondayShort,
     copy.tuesdayShort,
     copy.wednesdayShort,
@@ -68,101 +124,80 @@ export default function PlannerPage() {
     copy.saturdayShort,
     copy.sundayShort,
   ];
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [companyDateError, setCompanyDateError] = useState<string | null>(null);
-  const [companyDateLoading, setCompanyDateLoading] = useState(true);
-  const [mode, setMode] = useState<"single" | "bulk" | "recurring">("single");
-  const [location, setLocation] = useState("office");
-  const [commitment, setCommitment] = useState("firm");
-  const [note, setNote] = useState("");
-  const [selectedWeekdays, setSelectedWeekdays] = useState<number[]>([]);
-  const [replace, setReplace] = useState(false);
-  const [preview, setPreview] = useState<PreviewDay[] | null>(null);
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [intentions, setIntentions] = useState<Intention[]>([]);
-  const [pendingDelete, setPendingDelete] = useState<Intention | null>(null);
-  const [projection, setProjection] = useState<Projection | null>(null);
-  const [projectionError, setProjectionError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Intention | null>(null);
-  const [editLocation, setEditLocation] = useState("office");
-  const [editCommitment, setEditCommitment] = useState("firm");
-  const [editNote, setEditNote] = useState("");
-  const [editScope, setEditScope] = useState<"one" | "future" | "series">(
-    "one",
-  );
-  const [confirmSeriesDelete, setConfirmSeriesDelete] = useState(false);
+  const weekdayOrder =
+    weekStart === 1 ? [0, 1, 2, 3, 4, 5, 6] : [6, 0, 1, 2, 3, 4, 5];
 
   const payload = {
     start_date: startDate,
     end_date: mode === "single" ? startDate : endDate,
-    location,
-    commitment,
-    note,
-    weekdays:
-      mode === "recurring" && selectedWeekdays.length
-        ? selectedWeekdays
-        : undefined,
+    ...values,
+    weekdays: mode === "recurring" ? selectedWeekdays : undefined,
   };
-  const recurrenceValid = mode !== "recurring" || selectedWeekdays.length > 0;
+  const choicesMade = Boolean(values.location && values.commitment);
+  const canPreview =
+    Boolean(startDate) &&
+    choicesMade &&
+    (mode !== "recurring" || selectedWeekdays.length > 0);
   const payloadKey = JSON.stringify(payload);
-
-  async function read(response: Response) {
-    if (!response.ok) {
-      setMessage(await responseDetail(response, copy.saveFailed));
-      return null;
-    }
-    return (await response.json()) as PreviewDay[] | { created?: number };
-  }
-
-  async function previewChanges() {
-    setMessage(null);
-    const body = await read(
-      await apiFetch("/api/v1/planner/preview/", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }),
-    );
-    if (Array.isArray(body)) {
-      setPreview(body);
-      setPreviewKey(payloadKey);
-    }
-  }
-
-  async function save() {
-    const body = await read(
-      await apiFetch("/api/v1/planner/", {
-        method: "POST",
-        body: JSON.stringify({ ...payload, replace }),
-      }),
-    );
-    if (body && !Array.isArray(body)) {
-      setMessage(formatMessage(copy.savedCount, { count: body.created ?? 0 }));
-      setPreview(null);
-      setPreviewKey(null);
-      void loadIntentions();
-      void loadProjection();
-    }
-  }
+  const selectedDay = mode === "single" ? days.get(startDate) : undefined;
+  const dateProblem =
+    selectedDay && startDate < today
+      ? copy.pastDate
+      : selectedDay?.unavailable_reason
+        ? dateReason(selectedDay.unavailable_reason, dayCopy)
+        : null;
 
   const loadIntentions = useCallback(async () => {
-    const response = await apiFetch("/api/v1/planner/");
-    if (!response.ok) {
-      setMessage(copy.loadIntentionsFailed);
-      return;
+    try {
+      const response = await apiFetch("/api/v1/planner/");
+      if (!response.ok)
+        throw new Error(messagesFor(language).planner.loadIntentionsFailed);
+      const saved = (await response.json()) as Intention[];
+      setIntentions(saved);
+      setIntentionsFailed(false);
+      const requested = saved.find((item) => item.date === openOnLoad.current);
+      if (requested) setEditing(requested);
+      openOnLoad.current = "";
+    } catch {
+      setIntentionsFailed(true);
     }
-    setIntentions((await response.json()) as Intention[]);
-  }, [copy.loadIntentionsFailed]);
+  }, [language]);
   const loadProjection = useCallback(async () => {
-    const response = await apiFetch("/api/v1/planner/projection/");
-    if (!response.ok) {
-      setProjectionError(await responseDetail(response, copy.coverageFailed));
-      return;
+    try {
+      const response = await apiFetch("/api/v1/planner/projection/");
+      if (!response.ok) {
+        setProjectionError(
+          await responseDetail(
+            response,
+            messagesFor(language).planner.coverageFailed,
+          ),
+        );
+        return;
+      }
+      setProjection((await response.json()) as Projection);
+      setProjectionError(null);
+    } catch {
+      setProjectionError(messagesFor(language).planner.coverageFailed);
     }
-    setProjection((await response.json()) as Projection);
-    setProjectionError(null);
-  }, [copy.coverageFailed]);
+  }, [language]);
+  const loadMonth = useCallback(
+    async (signal?: AbortSignal) => {
+      setMonthError(false);
+      try {
+        const response = await apiFetch(
+          `/api/v1/dashboard/heatmap/?year=${month.slice(0, 4)}&month=${month.slice(5)}`,
+          signal ? { signal } : undefined,
+        );
+        if (!response.ok)
+          throw new Error(messagesFor(language).planner.calendarFailed);
+        const loaded = (await response.json()) as HeatmapDay[];
+        if (!signal?.aborted) setMonthDays(loaded);
+      } catch {
+        if (!signal?.aborted) setMonthError(true);
+      }
+    },
+    [language, month],
+  );
   const loadCompanyDate = useCallback(async () => {
     setCompanyDateLoading(true);
     setCompanyDateError(null);
@@ -170,127 +205,250 @@ export default function PlannerPage() {
       const response = await apiFetch("/api/v1/work-in-office/meta/");
       if (!response.ok) {
         setCompanyDateError(
-          await responseDetail(response, copy.companyDateFailed),
+          await responseDetail(
+            response,
+            messagesFor(language).planner.companyDateFailed,
+          ),
         );
         return;
       }
       const context = (await response.json()) as CompanyContext;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(context.company_date)) {
-        setCompanyDateError(copy.companyDateFailed);
+      if (!ISO_DATE.test(context.company_date)) {
+        setCompanyDateError(messagesFor(language).planner.companyDateFailed);
         return;
       }
-      setStartDate(context.company_date);
-      setEndDate(context.company_date);
+      const initial =
+        ISO_DATE.test(requestedDate) && !Number.isNaN(Date.parse(requestedDate))
+          ? requestedDate
+          : context.company_date;
+      setToday(context.company_date);
+      setPeriodEnd(context.fiscal_period?.end_date);
+      setStartDate(initial);
+      setEndDate(initial);
+      setMonth(initial.slice(0, 7));
     } catch {
-      setCompanyDateError(copy.companyDateFailed);
+      setCompanyDateError(messagesFor(language).planner.companyDateFailed);
     } finally {
       setCompanyDateLoading(false);
     }
-  }, [copy.companyDateFailed]);
+  }, [language, requestedDate]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadIntentions(), 0);
+    const timer = window.setTimeout(() => {
+      void loadIntentions();
+      void loadProjection();
+    }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadIntentions]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => void loadProjection(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadProjection]);
+  }, [loadIntentions, loadProjection]);
   useEffect(() => {
     const timer = window.setTimeout(() => void loadCompanyDate(), 0);
     return () => window.clearTimeout(timer);
   }, [loadCompanyDate]);
   useEffect(() => {
-    void apiFetch("/api/v1/preferences/").then(async (response) => {
-      if (!response.ok) return;
-      const preference = (await response.json()) as PlannerPreference;
-      if (preference.planner_location) setLocation(preference.planner_location);
-      if (preference.planner_commitment)
-        setCommitment(preference.planner_commitment);
-    });
+    if (!month) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void loadMonth(controller.signal), 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadMonth, month]);
+  useEffect(() => {
+    void apiFetch("/api/v1/preferences/")
+      .then(async (response) => {
+        if (!response.ok) return;
+        const preference = (await response.json()) as PlannerPreference;
+        setWeekStart(preference.week_start === 0 ? 0 : 1);
+        setValues((current) => ({
+          ...current,
+          location: current.location || preference.planner_location,
+          commitment: current.commitment || preference.planner_commitment,
+        }));
+      })
+      .catch(() => undefined);
   }, []);
 
+  const sendDelete = useCallback(async () => {
+    const intention = unsentDelete.current;
+    unsentDelete.current = null;
+    if (intention) {
+      const deleted = await deleteRequest(intention).then(
+        (response) => response.ok,
+        () => false,
+      );
+      setMessage({
+        text: deleted
+          ? messagesFor(language).planner.deleted
+          : messagesFor(language).planner.deleteChanged,
+        failed: !deleted,
+      });
+    }
+    await loadIntentions();
+    // Undo is about to disappear, so keep the keyboard position on the page.
+    if (document.activeElement === undoRef.current)
+      panelRef.current?.focus({ preventScroll: true });
+    setPendingDelete(null);
+    void loadProjection();
+  }, [language, loadIntentions, loadProjection]);
   useEffect(() => {
     if (!pendingDelete) return;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        const response = await apiFetch(
-          `/api/v1/planner/${pendingDelete.id}/?version=${pendingDelete.version}`,
-          { method: "DELETE" },
-        );
-        if (!response.ok) {
-          setMessage(copy.deleteChanged);
-          void loadIntentions();
-        }
-        setPendingDelete(null);
-      })();
-    }, 5_000);
+    const timer = window.setTimeout(() => void sendDelete(), 5_000);
     return () => window.clearTimeout(timer);
-  }, [copy.deleteChanged, loadIntentions, pendingDelete]);
+  }, [pendingDelete, sendDelete]);
+  useEffect(() => {
+    const sendNow = () => {
+      const intention = unsentDelete.current;
+      unsentDelete.current = null;
+      if (intention) void deleteRequest(intention).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", sendNow);
+    return () => {
+      window.removeEventListener("pagehide", sendNow);
+      sendNow();
+    };
+  }, []);
 
-  function scheduleDelete(intention: Intention) {
-    setIntentions((current) =>
-      current.filter((item) => item.id !== intention.id),
+  /** Send a change and report a failure. A pending delete goes first, so the server has it. */
+  async function send(
+    path: string,
+    method: string,
+    body: unknown,
+    failed: string,
+  ) {
+    setMessage(null);
+    if (unsentDelete.current) await sendDelete();
+    try {
+      const response = await apiFetch(path, {
+        method,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      if (response.ok) return response;
+      if (response.status === 409) void loadIntentions();
+      setMessage({
+        text:
+          response.status === 409
+            ? copy.editChanged
+            : await responseDetail(response, failed),
+        failed: true,
+      });
+    } catch (error) {
+      setMessage({ text: userFacingError(error, failed), failed: true });
+    }
+    return null;
+  }
+
+  function closeEditor() {
+    setEditing(null);
+    panelRef.current?.focus();
+  }
+
+  async function previewChanges() {
+    const response = await send(
+      "/api/v1/planner/preview/",
+      "POST",
+      payload,
+      copy.saveFailed,
     );
+    if (!response) return;
+    setPreview((await response.json()) as PreviewDay[]);
+    setPreviewKey(payloadKey);
+  }
+
+  async function save() {
+    const response = await send(
+      "/api/v1/planner/",
+      "POST",
+      { ...payload, replace },
+      copy.saveFailed,
+    );
+    if (!response) return;
+    const { created } = (await response.json()) as { created?: number };
+    setMessage({
+      text: formatMessage(copy.savedCount, { count: created ?? 0 }),
+      failed: false,
+    });
+    setPreview(null);
+    setPreviewKey(null);
+    void loadIntentions();
+    void loadProjection();
+  }
+
+  async function saveEdit(
+    intention: Intention,
+    changes: IntentionValues,
+    scope: EditScope,
+  ) {
+    const response = await send(
+      `/api/v1/planner/${intention.id}/`,
+      "PATCH",
+      { version: intention.version, scope, ...changes },
+      copy.saveFailed,
+    );
+    if (!response) return;
+    closeEditor();
+    setMessage({ text: copy.updated, failed: false });
+    void loadIntentions();
+    void loadProjection();
+  }
+
+  async function deleteSeries(intention: Intention) {
+    const response = await send(
+      `/api/v1/planner/${intention.id}/?version=${intention.version}&scope=series&confirm=true`,
+      "DELETE",
+      null,
+      copy.deleteSeriesFailed,
+    );
+    if (!response) return;
+    closeEditor();
+    setMessage({ text: copy.seriesDeleted, failed: false });
+    void loadIntentions();
+    void loadProjection();
+  }
+
+  async function scheduleDelete(intention: Intention) {
+    if (unsentDelete.current) await sendDelete();
+    unsentDelete.current = intention;
     setPendingDelete(intention);
-    setMessage(copy.deleteScheduled);
+    setMessage(null);
+    setEditing(null);
   }
 
   function undoDelete() {
-    if (!pendingDelete) return;
-    setIntentions((current) =>
-      [...current, pendingDelete].sort((a, b) => a.date.localeCompare(b.date)),
-    );
+    if (!unsentDelete.current) return;
+    unsentDelete.current = null;
     setPendingDelete(null);
-    setMessage(copy.deleteUndone);
+    setMessage({ text: copy.deleteUndone, failed: false });
+    panelRef.current?.focus();
   }
 
-  function beginEdit(intention: Intention) {
+  function changeMode(next: Mode) {
+    setMode(next);
+    setEditing(null);
+    setPickingEnd(false);
+    if (next === "single") setEndDate(startDate);
+  }
+
+  function selectDate(date: string) {
+    setMessage(null);
+    setEditing(mode === "single" ? (planByDate.get(date) ?? null) : null);
+    if (mode !== "single" && pickingEnd && date >= startDate) {
+      setEndDate(date);
+      setPickingEnd(false);
+      return;
+    }
+    setStartDate(date);
+    setEndDate(date);
+    setPickingEnd(mode !== "single");
+  }
+
+  function editFromList(intention: Intention) {
+    setMessage(null);
+    changeMode("single");
+    setStartDate(intention.date);
+    setEndDate(intention.date);
+    setMonth(intention.date.slice(0, 7));
     setEditing(intention);
-    setEditLocation(intention.location);
-    setEditCommitment(intention.commitment);
-    setEditNote(intention.note);
-    setEditScope("one");
-    setConfirmSeriesDelete(false);
-  }
-
-  async function saveEdit() {
-    if (!editing) return;
-    const response = await apiFetch(`/api/v1/planner/${editing.id}/`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        version: editing.version,
-        scope: editScope,
-        location: editLocation,
-        commitment: editCommitment,
-        note: editNote,
-      }),
-    });
-    if (!response.ok) {
-      setMessage(await responseDetail(response, copy.editChanged));
-      return;
-    }
-    setEditing(null);
-    setMessage(copy.updated);
-    void loadIntentions();
-    void loadProjection();
-  }
-
-  async function deleteSeries() {
-    if (!editing) return;
-    const response = await apiFetch(
-      `/api/v1/planner/${editing.id}/?version=${editing.version}&scope=series&confirm=true`,
-      { method: "DELETE" },
-    );
-    if (!response.ok) {
-      setMessage(await responseDetail(response, copy.deleteSeriesFailed));
-      return;
-    }
-    setEditing(null);
-    setConfirmSeriesDelete(false);
-    setMessage(copy.seriesDeleted);
-    void loadIntentions();
-    void loadProjection();
+    panelRef.current?.focus();
   }
 
   return (
@@ -307,49 +465,7 @@ export default function PlannerPage() {
           <div className="card-body">
             <h2 className="card-title">{copy.coverageTitle}</h2>
             <p className="text-base-content/70 text-sm">{copy.coverageIntro}</p>
-            {projection ? (
-              <dl className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <dt className="text-base-content/70 text-sm">
-                    {copy.rawExpectedFraction}
-                  </dt>
-                  <dd>{projection.expected_fraction_sum}</dd>
-                </div>
-                <div>
-                  <dt className="text-base-content/70 text-sm">
-                    {copy.firmMinimum}
-                  </dt>
-                  <dd>
-                    {formatMessage(copy.firmMinimumValue, {
-                      value: projection.minimum_planned_fraction,
-                      days: projection.firm_office_days,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-base-content/70 text-sm">
-                    {copy.flexibleMaximum}
-                  </dt>
-                  <dd>
-                    {formatMessage(copy.flexibleMaximumValue, {
-                      value: projection.maximum_planned_fraction,
-                      days: projection.flexible_office_days,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-base-content/70 text-sm">
-                    {copy.unplannedEligibleDays}
-                  </dt>
-                  <dd>
-                    {formatMessage(copy.unplannedGapValue, {
-                      days: projection.unplanned_eligible_days,
-                      gap: projection.gap_after_maximum,
-                    })}
-                  </dd>
-                </div>
-              </dl>
-            ) : projectionError ? (
+            {projectionError ? (
               <div className="alert alert-error" role="alert">
                 <span>{projectionError}</span>
                 <button
@@ -360,6 +476,52 @@ export default function PlannerPage() {
                   {copy.retry}
                 </button>
               </div>
+            ) : projection ? (
+              <>
+                <p className="font-medium">
+                  {coverageSentence(projection, copy)}
+                </p>
+                <dl className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-base-content/70 text-sm">
+                      {copy.rawExpectedFraction}
+                    </dt>
+                    <dd>{projection.expected_fraction_sum}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-base-content/70 text-sm">
+                      {copy.firmMinimum}
+                    </dt>
+                    <dd>
+                      {formatMessage(copy.firmMinimumValue, {
+                        approved: projection.approved_days,
+                        days: projection.firm_office_days,
+                      })}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-base-content/70 text-sm">
+                      {copy.flexibleMaximum}
+                    </dt>
+                    <dd>
+                      {formatMessage(copy.flexibleMaximumValue, {
+                        days: projection.flexible_office_days,
+                      })}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-base-content/70 text-sm">
+                      {copy.unplannedEligibleDays}
+                    </dt>
+                    <dd>
+                      {formatMessage(copy.unplannedGapValue, {
+                        days: projection.unplanned_eligible_days,
+                        gap: projection.gap_after_maximum,
+                      })}
+                    </dd>
+                  </div>
+                </dl>
+              </>
             ) : (
               <div
                 className="skeleton h-24 w-full"
@@ -368,356 +530,350 @@ export default function PlannerPage() {
             )}
           </div>
         </section>
-        <section className="card bg-base-200 shadow-sm">
-          <div className="card-body">
-            <fieldset className="grid gap-4 sm:grid-cols-2">
-              <fieldset className="fieldset sm:col-span-2">
-                <legend className="fieldset-legend">{copy.planningMode}</legend>
-                <div className="join" role="radiogroup">
-                  {(["single", "bulk", "recurring"] as const).map((item) => (
+
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">{copy.planningMode}</legend>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["single", copy.singleDate],
+                ["bulk", copy.bulkRange],
+                ["recurring", copy.selectedWeekdays],
+              ] as const
+            ).map(([item, label]) => (
+              <input
+                aria-label={label}
+                checked={mode === item}
+                className="btn"
+                key={item}
+                name="planner-mode"
+                onChange={() => changeMode(item)}
+                type="radio"
+              />
+            ))}
+          </div>
+        </fieldset>
+
+        {companyDateLoading ? (
+          <div
+            aria-label={copy.loadingCompanyDate}
+            className="skeleton h-96 w-full"
+          />
+        ) : companyDateError ? (
+          <div className="alert alert-error" role="alert">
+            <span>{companyDateError}</span>
+            <button
+              className="btn btn-sm"
+              onClick={() => void loadCompanyDate()}
+              type="button"
+            >
+              {copy.retry}
+            </button>
+          </div>
+        ) : (
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <section
+              aria-labelledby="planner-calendar-title"
+              className="card bg-base-200 shadow-sm"
+            >
+              <div className="card-body p-4">
+                <h2 className="card-title" id="planner-calendar-title">
+                  {copy.calendarTitle}
+                </h2>
+                <MonthCalendar
+                  days={days}
+                  end={mode === "single" ? startDate : endDate}
+                  help={
+                    mode === "single"
+                      ? copy.calendarHelp
+                      : copy.calendarRangeHelp
+                  }
+                  month={month}
+                  onMonthChange={setMonth}
+                  onSelect={selectDate}
+                  start={startDate}
+                  today={today}
+                  weekStart={weekStart}
+                />
+                {monthError ? (
+                  <div className="alert alert-error" role="alert">
+                    <span>{copy.calendarFailed}</span>
                     <button
-                      aria-checked={mode === item}
-                      className={`btn join-item ${mode === item ? "btn-primary" : ""}`}
-                      key={item}
-                      onClick={() => {
-                        setMode(item);
-                        if (item === "single") setEndDate(startDate);
-                      }}
-                      role="radio"
+                      className="btn btn-sm"
+                      onClick={() => void loadMonth()}
                       type="button"
                     >
-                      {item === "single"
-                        ? copy.singleDate
-                        : item === "bulk"
-                          ? copy.bulkRange
-                          : copy.selectedWeekdays}
+                      {copy.retry}
                     </button>
-                  ))}
-                </div>
-              </fieldset>
-              {companyDateLoading ? (
-                <div
-                  aria-label={copy.loadingCompanyDate}
-                  className="skeleton h-20 w-full sm:col-span-2"
-                />
-              ) : companyDateError ? (
-                <div className="alert alert-error sm:col-span-2" role="alert">
-                  <span>{companyDateError}</span>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => void loadCompanyDate()}
-                    type="button"
-                  >
-                    {copy.retry}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <label className="fieldset">
-                    <span className="fieldset-legend">{copy.startDate}</span>
-                    <input
-                      className="input w-full"
-                      type="date"
-                      value={startDate}
-                      onChange={(event) => {
-                        setStartDate(event.target.value);
-                        if (mode === "single") setEndDate(event.target.value);
-                      }}
-                    />
-                  </label>
-                  <label className="fieldset">
-                    <span className="fieldset-legend">{copy.endDate}</span>
-                    <input
-                      className="input w-full"
-                      disabled={mode === "single"}
-                      type="date"
-                      value={endDate}
-                      onChange={(event) => setEndDate(event.target.value)}
-                    />
-                  </label>
-                </>
-              )}
-              <label className="fieldset">
-                <span className="fieldset-legend">{copy.location}</span>
-                <select
-                  className="select w-full"
-                  value={location}
-                  onChange={(event) => setLocation(event.target.value)}
-                >
-                  <option value="office">{copy.office}</option>
-                  <option value="home">{copy.home}</option>
-                </select>
-              </label>
-              <label className="fieldset">
-                <span className="fieldset-legend">{copy.commitment}</span>
-                <select
-                  className="select w-full"
-                  value={commitment}
-                  onChange={(event) => setCommitment(event.target.value)}
-                >
-                  <option value="firm">{copy.firm}</option>
-                  <option value="flexible">{copy.flexible}</option>
-                </select>
-              </label>
-              {mode === "recurring" ? (
-                <fieldset className="fieldset sm:col-span-2">
-                  <legend className="fieldset-legend">
-                    {copy.repeatOnWeekdays}
-                  </legend>
-                  <div className="flex flex-wrap gap-3">
-                    {weekdays.map((label, index) => (
-                      <label className="label cursor-pointer gap-2" key={label}>
-                        <input
-                          className="checkbox"
-                          checked={selectedWeekdays.includes(index)}
-                          onChange={() =>
-                            setSelectedWeekdays((current) =>
-                              current.includes(index)
-                                ? current.filter((day) => day !== index)
-                                : [...current, index],
-                            )
-                          }
-                          type="checkbox"
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
                   </div>
-                </fieldset>
-              ) : null}
-              <label className="fieldset sm:col-span-2">
-                <span className="fieldset-legend">{copy.privateNote}</span>
-                <textarea
-                  className="textarea w-full"
-                  maxLength={300}
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-              </label>
-            </fieldset>
-            <label className="label mt-4 cursor-pointer justify-start gap-3">
-              <input
-                className="checkbox"
-                checked={replace}
-                onChange={(event) => setReplace(event.target.checked)}
-                type="checkbox"
-              />
-              <span>{copy.replaceExisting}</span>
-            </label>
-            <div className="card-actions mt-4">
-              <button
-                className="btn"
-                disabled={!startDate || !recurrenceValid}
-                onClick={() => void previewChanges()}
-                type="button"
-              >
-                {copy.previewChanges}
-              </button>
-              <button
-                className="btn btn-primary"
-                disabled={
-                  !preview || previewKey !== payloadKey || !recurrenceValid
-                }
-                onClick={() => void save()}
-                type="button"
-              >
-                {copy.saveIntentions}
-              </button>
-            </div>
-            {message ? (
-              <div className="alert alert-info alert-soft mt-4" role="status">
-                <span>{message}</span>
-                {pendingDelete ? (
-                  <button
-                    className="btn btn-sm"
-                    onClick={undoDelete}
-                    type="button"
-                  >
-                    {copy.undo}
-                  </button>
                 ) : null}
               </div>
-            ) : null}
-            {preview && previewKey !== payloadKey ? (
-              <p className="mt-3 text-sm font-semibold">{copy.previewStale}</p>
-            ) : null}
+            </section>
+            <section
+              aria-labelledby="planner-panel-title"
+              className="card bg-base-200 shadow-sm"
+              ref={panelRef}
+              tabIndex={-1}
+            >
+              <div className="card-body p-4">
+                {editing ? (
+                  <IntentionEditor
+                    intention={editing}
+                    key={`${editing.id}-${editing.version}`}
+                    onCancel={closeEditor}
+                    onDelete={() => void scheduleDelete(editing)}
+                    onDeleteSeries={() => void deleteSeries(editing)}
+                    onSave={(changes, scope) =>
+                      void saveEdit(editing, changes, scope)
+                    }
+                    today={today}
+                  />
+                ) : (
+                  <>
+                    <h2 className="card-title" id="planner-panel-title">
+                      {copy.newPlan}
+                    </h2>
+                    <div className="grid gap-3">
+                      <label className="fieldset">
+                        <span className="fieldset-legend">
+                          {copy.startDate}
+                        </span>
+                        <input
+                          className="input w-full"
+                          max={periodEnd}
+                          min={today}
+                          onChange={(event) => {
+                            const date = event.target.value;
+                            setStartDate(date);
+                            setPickingEnd(false);
+                            if (mode === "single") setEndDate(date);
+                            if (date >= today) setMonth(date.slice(0, 7));
+                          }}
+                          type="date"
+                          value={startDate}
+                        />
+                      </label>
+                      <label className="fieldset">
+                        <span className="fieldset-legend">{copy.endDate}</span>
+                        <input
+                          className="input w-full"
+                          disabled={mode === "single"}
+                          max={periodEnd}
+                          min={startDate}
+                          onChange={(event) => {
+                            setEndDate(event.target.value);
+                            setPickingEnd(false);
+                          }}
+                          type="date"
+                          value={endDate}
+                        />
+                      </label>
+                      {dateProblem ? (
+                        <p className="alert alert-warning" role="status">
+                          {dateProblem}
+                        </p>
+                      ) : null}
+                      {mode === "recurring" ? (
+                        <fieldset className="fieldset">
+                          <legend className="fieldset-legend">
+                            {copy.repeatOnWeekdays}
+                          </legend>
+                          <div className="flex flex-wrap gap-3">
+                            {weekdayOrder.map((index) => (
+                              <label
+                                className="label cursor-pointer gap-2"
+                                key={index}
+                              >
+                                <input
+                                  className="checkbox"
+                                  checked={selectedWeekdays.includes(index)}
+                                  onChange={() =>
+                                    setSelectedWeekdays((current) =>
+                                      current.includes(index)
+                                        ? current.filter((day) => day !== index)
+                                        : [...current, index],
+                                    )
+                                  }
+                                  type="checkbox"
+                                />
+                                <span>{weekdayLabels[index]}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      ) : null}
+                      <IntentionFields
+                        copy={copy}
+                        onChange={setValues}
+                        values={values}
+                      />
+                    </div>
+                    <label className="label cursor-pointer justify-start gap-3 whitespace-normal">
+                      <input
+                        className="checkbox"
+                        checked={replace}
+                        onChange={(event) => setReplace(event.target.checked)}
+                        type="checkbox"
+                      />
+                      <span>{copy.replaceExisting}</span>
+                    </label>
+                    {choicesMade ? null : (
+                      <p className="text-sm">{copy.choicesRequired}</p>
+                    )}
+                    <div className="card-actions">
+                      <button
+                        className="btn"
+                        disabled={!canPreview}
+                        onClick={() => void previewChanges()}
+                        type="button"
+                      >
+                        {copy.previewChanges}
+                      </button>
+                      <button
+                        className="btn btn-primary"
+                        disabled={
+                          !preview || previewKey !== payloadKey || !canPreview
+                        }
+                        onClick={() => void save()}
+                        type="button"
+                      >
+                        {copy.saveIntentions}
+                      </button>
+                    </div>
+                    {preview && previewKey !== payloadKey ? (
+                      <p className="alert alert-warning" role="status">
+                        {copy.previewStale}
+                      </p>
+                    ) : null}
+                  </>
+                )}
+                {message ? (
+                  <p
+                    className={`alert ${message.failed ? "alert-error" : "alert-info"}`}
+                    role={message.failed ? "alert" : "status"}
+                  >
+                    {message.text}
+                  </p>
+                ) : null}
+                {preview && !editing ? (
+                  <section>
+                    <h3 className="font-semibold">{copy.previewTitle}</h3>
+                    <ul className="list">
+                      {preview.map((day) => (
+                        <li className="list-row px-0" key={day.date}>
+                          <span>{formatDate(day.date)}</span>
+                          <span className="text-base-content/70">
+                            {day.eligible
+                              ? day.existing
+                                ? copy.existingIntention
+                                : copy.readyToSave
+                              : dateReason(day.reason ?? "", dayCopy)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+              </div>
+            </section>
           </div>
-        </section>
-        {preview ? (
-          <section className="card bg-base-200 shadow-sm">
-            <div className="card-body">
-              <h2 className="card-title">{copy.previewTitle}</h2>
-              <ul className="list">
-                {preview.map((day) => (
-                  <li className="list-row" key={day.date}>
-                    <span>{formatDay(day.date)}</span>
-                    <span className="text-base-content/70">
-                      {day.eligible
-                        ? day.existing
-                          ? copy.existingIntention
-                          : copy.readyToSave
-                        : reasonLabel(day.reason ?? "")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </section>
-        ) : null}
+        )}
+
         <section className="card bg-base-200 shadow-sm">
           <div className="card-body">
             <h2 className="card-title">{copy.upcomingTitle}</h2>
             <p className="text-base-content/70 text-sm">{copy.upcomingIntro}</p>
-            {intentions.length ? (
+            {intentionsFailed ? (
+              <div className="alert alert-error" role="alert">
+                <span>{copy.loadIntentionsFailed}</span>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void loadIntentions()}
+                  type="button"
+                >
+                  {copy.retry}
+                </button>
+              </div>
+            ) : upcoming.length ? (
               <ul className="list">
-                {intentions.map((intention) => (
-                  <li className="list-row" key={intention.id}>
-                    <span>{formatDay(intention.date)}</span>
-                    <span>
-                      {formatMessage(copy.intentionLine, {
-                        commitment: commitmentLabel(intention.commitment, copy),
-                        location: locationLabel(intention.location, copy),
-                      })}
-                      {intention.excluded_reason
-                        ? formatMessage(copy.excludedSuffix, {
-                            reason: reasonLabel(intention.excluded_reason),
-                          })
-                        : ""}
+                {upcoming.map((intention) => (
+                  <li
+                    className="border-base-300 flex flex-wrap items-center gap-x-4 gap-y-1 border-b py-2 last:border-b-0"
+                    key={intention.id}
+                  >
+                    <span className="grow" id={`plan-${intention.id}`}>
+                      <span className="mr-4 inline-block">
+                        {formatDate(intention.date)}
+                      </span>
+                      <span className="inline-block">
+                        {intentionLine(intention, copy)}
+                        {intention.excluded_reason
+                          ? formatMessage(copy.excludedSuffix, {
+                              reason: dateReason(
+                                intention.excluded_reason,
+                                dayCopy,
+                              ),
+                            })
+                          : ""}
+                      </span>
                     </span>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      disabled={
-                        Boolean(pendingDelete) ||
-                        Boolean(intention.excluded_reason)
-                      }
-                      onClick={() => beginEdit(intention)}
-                      type="button"
-                    >
-                      {copy.edit}
-                    </button>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      disabled={Boolean(pendingDelete)}
-                      onClick={() => scheduleDelete(intention)}
-                      type="button"
-                    >
-                      {copy.delete}
-                    </button>
+                    <div className="flex">
+                      <button
+                        aria-describedby={`plan-${intention.id}`}
+                        className="btn btn-ghost btn-sm"
+                        disabled={Boolean(
+                          pendingDelete || intention.excluded_reason,
+                        )}
+                        onClick={() => editFromList(intention)}
+                        type="button"
+                      >
+                        {copy.edit}
+                      </button>
+                      <button
+                        aria-describedby={`plan-${intention.id}`}
+                        className="btn btn-ghost btn-sm"
+                        disabled={Boolean(pendingDelete)}
+                        onClick={() => void scheduleDelete(intention)}
+                        type="button"
+                      >
+                        {copy.delete}
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-base-content/70">{copy.noSavedIntentions}</p>
+              <p className="text-base-content/70">
+                {copy.noUpcomingIntentions}
+              </p>
             )}
           </div>
         </section>
-        {editing ? (
-          <section className="card bg-base-200 shadow-sm">
-            <div className="card-body">
-              <h2 className="card-title">
-                {formatMessage(copy.editTitle, {
-                  date: formatDay(editing.date),
-                })}
-              </h2>
-              <fieldset className="grid gap-3 sm:grid-cols-2">
-                <label className="fieldset">
-                  <span className="fieldset-legend">{copy.location}</span>
-                  <select
-                    className="select w-full"
-                    onChange={(event) => setEditLocation(event.target.value)}
-                    value={editLocation}
-                  >
-                    <option value="office">{copy.office}</option>
-                    <option value="home">{copy.home}</option>
-                  </select>
-                </label>
-                <label className="fieldset">
-                  <span className="fieldset-legend">{copy.commitment}</span>
-                  <select
-                    className="select w-full"
-                    onChange={(event) => setEditCommitment(event.target.value)}
-                    value={editCommitment}
-                  >
-                    <option value="firm">{copy.firm}</option>
-                    <option value="flexible">{copy.flexible}</option>
-                  </select>
-                </label>
-                <label className="fieldset sm:col-span-2">
-                  <span className="fieldset-legend">{copy.privateNote}</span>
-                  <textarea
-                    className="textarea w-full"
-                    maxLength={300}
-                    onChange={(event) => setEditNote(event.target.value)}
-                    value={editNote}
-                  />
-                </label>
-                {editing.series_id ? (
-                  <label className="fieldset sm:col-span-2">
-                    <span className="fieldset-legend">
-                      {copy.applyChangesTo}
-                    </span>
-                    <select
-                      className="select w-full"
-                      onChange={(event) =>
-                        setEditScope(event.target.value as typeof editScope)
-                      }
-                      value={editScope}
-                    >
-                      <option value="one">{copy.thisOccurrenceOnly}</option>
-                      <option value="future">{copy.thisAndFuture}</option>
-                      <option value="series">{copy.wholeSeriesToday}</option>
-                    </select>
-                  </label>
-                ) : null}
-              </fieldset>
-              {confirmSeriesDelete ? (
-                <div className="alert alert-warning" role="alert">
-                  <span>{copy.confirmSeriesDelete}</span>
-                  <button
-                    className="btn btn-error btn-sm"
-                    onClick={() => void deleteSeries()}
-                    type="button"
-                  >
-                    {copy.confirmSeriesDeleteAction}
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => setConfirmSeriesDelete(false)}
-                    type="button"
-                  >
-                    {copy.cancel}
-                  </button>
-                </div>
-              ) : null}
-              <div className="card-actions">
-                <button
-                  className="btn"
-                  onClick={() => setEditing(null)}
-                  type="button"
-                >
-                  {copy.cancel}
-                </button>
-                {editing.series_id ? (
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() => setConfirmSeriesDelete(true)}
-                    type="button"
-                  >
-                    {copy.deleteSeriesToday}
-                  </button>
-                ) : null}
-                <button
-                  className="btn btn-primary"
-                  onClick={() => void saveEdit()}
-                  type="button"
-                >
-                  {copy.saveChanges}
-                </button>
-              </div>
+        {pendingDelete ? (
+          <div className="toast toast-center z-20 w-full max-w-md whitespace-normal">
+            <div className="alert" role="status">
+              <span>{copy.deleteScheduled}</span>
+              <button
+                autoFocus
+                ref={undoRef}
+                className="btn btn-sm"
+                onClick={undoDelete}
+                type="button"
+              >
+                {copy.undo}
+              </button>
             </div>
-          </section>
+          </div>
         ) : null}
       </section>
     </AppPage>
+  );
+}
+
+export default function PlannerPage() {
+  return (
+    <Suspense fallback={<div className="skeleton h-96 w-full" />}>
+      <Planner />
+    </Suspense>
   );
 }
