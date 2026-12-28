@@ -23,11 +23,18 @@ Paths are under `frontend/src/`.
   condition for a role. Hiding a link is not access control; the API must check too.
 - `lucide-react` provides icons. Mark them `aria-hidden="true"`.
 - Window events: dispatch `yawn:approvals` after an approval change to refresh the badge.
+  `yawn:endorsements` does the same after an endorsement answer.
   `yawn:preferences` announces a language or theme change; read it with `useLanguage` or `useTheme`.
   `apiFetch` sends `yawn:session-check` on `401` or `403`; the shell then asks `/users/me/` and redirects only if
   the session is gone, because a role denial also returns `403`.
 - The shell applies the saved theme, language and motion (`lib/preferences.ts`) before it renders a page.
   The `system` theme sets no `data-theme`, so CSS follows the operating system.
+- Every session end goes through `endSession` in `AppShell`: it unmounts the page, drops the account's
+  preference from this device and redirects. A page that logs out itself dispatches `yawn:signed-out` first.
+- Never put notes or other account data in `localStorage` or `sessionStorage`: it outlives the session on a
+  shared computer. Only `choosePreference` (the sign-in page) stores a choice that a later sign-in may upload.
+- The browser can restore a whole page on Back after logout. The shell hides itself on `pagehide` and
+  checks the session on `pageshow`. Development builds do not show this; test it with a production build.
 
 ## Filters in the address
 
@@ -59,7 +66,8 @@ history API, so back and reload work. Pages that use it need a `Suspense` bounda
 - `npm run i18n:check` (`frontend/scripts/check-i18n.mjs`) fails when keys or parameters differ, or
   when it finds hard-coded text. The text scan covers only the folders in `phase3Roots`:
   `app/(authenticated)`, `app/global-error.tsx`, `features/app-shell`, `features/auth`,
-  `features/planner` and `features/work-in-office`. Add new feature folders to
+  `features/endorsements`, `features/planner`, `features/seating` and `features/work-in-office`. Add new
+  feature folders to
   that list.
 - The scan is a pattern match. It can flag a class string with spaces that is not directly in
   `className`. `collapsedTooltipClass` in `app-shell.tsx` joins an array to avoid this.

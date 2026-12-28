@@ -19,6 +19,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { apiFetch } from "../../lib/api";
+import { applyPreference, choosePreference } from "../../lib/preferences";
 import { AppShell } from "./app-shell";
 
 type Reply = Response | Error | Promise<Response>;
@@ -179,7 +180,11 @@ describe("AppShell session", () => {
   });
 
   it("saves the pre-login choice when the account has none yet", async () => {
-    document.documentElement.lang = "vi";
+    choosePreference({
+      theme: "system",
+      language: "vi",
+      reduced_motion: false,
+    });
     replies["/api/v1/preferences/"] = () =>
       json({
         ...preference,
@@ -198,6 +203,121 @@ describe("AppShell session", () => {
       version: 1,
     });
     expect(document.documentElement.lang).toBe("vi");
+  });
+
+  it.each(["log out", "expiry"])(
+    "gives the next person nothing from the previous account after %s",
+    async (ending) => {
+      replies["/api/v1/preferences/"] = () => json(preference);
+      replies["/api/v1/auth/logout/"] = () =>
+        new Response(null, { status: 204 });
+      const first = render(shell());
+      await screen.findByLabelText("Draft");
+      if (ending === "log out")
+        fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }));
+      else {
+        replies["/api/v1/users/me/"] = () => json({ detail: "No." }, 403);
+        await act(async () => void (await apiFetch("/api/v1/reports/")));
+      }
+      await waitFor(() =>
+        expect(state.router.replace).toHaveBeenCalledWith("/"),
+      );
+      // The redirect is mocked, so this proves the content went before it finished.
+      expect(screen.queryByLabelText("Draft")).toBeNull();
+      expect(localStorage.getItem("yawn.preferences")).toBeNull();
+      expect(document.documentElement.lang).toBe("en");
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+      act(() =>
+        applyPreference({ ...preference, theme: "dark", language: "vi" }),
+      );
+      expect(localStorage.getItem("yawn.preferences")).toBeNull();
+      first.unmount();
+
+      replies["/api/v1/users/me/"] = () => json({ ...user(), id: 2 });
+      replies["/api/v1/preferences/"] = () =>
+        json({
+          ...preference,
+          theme: "system",
+          language: "en",
+          reduced_motion: false,
+          version: 1,
+        });
+      render(shell());
+      await screen.findByLabelText("Draft");
+      expect(requests.some(({ init }) => init?.method === "PUT")).toBe(false);
+      expect(document.documentElement.lang).toBe("en");
+    },
+  );
+
+  it("does not wait for hung preferences and ignores their late answer", async () => {
+    vi.useFakeTimers();
+    let answer!: (response: Response) => void;
+    replies["/api/v1/preferences/"] = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    render(shell());
+    await act(() => vi.advanceTimersByTimeAsync(2_900));
+    expect(screen.queryByLabelText("Draft")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByLabelText("Draft")).toBeInTheDocument();
+    await act(async () => answer(json(preference)));
+    expect(document.documentElement.lang).toBe("en");
+    vi.useRealTimers();
+  });
+
+  describe("when the browser restores a frozen page", () => {
+    const transition = (type: string) =>
+      Object.assign(new Event(type), { persisted: true });
+    const freeze = () => window.dispatchEvent(transition("pagehide"));
+    const restore = () =>
+      act(async () => void window.dispatchEvent(transition("pageshow")));
+
+    it("stays hidden and leaves when the session is gone", async () => {
+      render(shell());
+      const draft = await screen.findByLabelText("Draft");
+      act(freeze);
+      expect(draft.closest(".drawer")).toHaveClass("hidden!");
+      replies["/api/v1/users/me/"] = () => json({ detail: "No." }, 403);
+      await restore();
+
+      await waitFor(() =>
+        expect(state.router.replace).toHaveBeenCalledWith("/"),
+      );
+      expect(screen.queryByLabelText("Draft")).toBeNull();
+    });
+
+    it("shows the same page and input when the session is alive", async () => {
+      render(shell());
+      const draft = await screen.findByLabelText("Draft");
+      fireEvent.change(draft, { target: { value: "Unsaved" } });
+      act(freeze);
+      replies["/api/v1/users/me/"] = () => new TypeError("offline");
+      await restore();
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(draft.closest(".drawer")).toHaveClass("hidden!");
+
+      replies["/api/v1/users/me/"] = () => json(user());
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(draft.closest(".drawer")).not.toHaveClass("hidden!"),
+      );
+      expect(screen.getByLabelText("Draft")).toHaveValue("Unsaved");
+    });
+
+    it("starts empty when another person has signed in", async () => {
+      render(shell());
+      fireEvent.change(await screen.findByLabelText("Draft"), {
+        target: { value: "Private" },
+      });
+      act(freeze);
+      replies["/api/v1/users/me/"] = () => json({ ...user(), id: 2 });
+      await restore();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText("Draft")).toHaveValue(""),
+      );
+    });
   });
 
   it("opens Django Admin on the API origin and shows a readable role", async () => {

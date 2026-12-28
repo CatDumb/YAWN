@@ -2,7 +2,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, ProtectedError, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import (
@@ -49,6 +49,8 @@ from apps.work_logs.services import company_today, save_record, undo_self_approv
 
 logger = logging.getLogger("wio.work_logs")
 AUDIT_PAGE_SIZE = 50
+# Far past any real list, and small enough that the row offset fits every database.
+MAX_PAGE = 100_000
 APPROVAL_PAGE_PARAMETER = OpenApiParameter(
     name="page",
     type={"type": "integer", "minimum": 1},
@@ -84,7 +86,7 @@ def positive_page_number(raw_page):
         page = int(raw_page or 1)
     except (TypeError, ValueError) as error:
         raise DjangoValidationError("page must be a positive integer.") from error
-    if page < 1:
+    if not 1 <= page <= MAX_PAGE:
         raise DjangoValidationError("page must be a positive integer.")
     return page
 
@@ -313,6 +315,10 @@ class WorkInOfficeDetailView(APIView):
         except RuntimeError:
             return Response(
                 {"detail": "Record changed. Reload latest state and retry."}, status=409
+            )
+        except ProtectedError:
+            return Response(
+                {"detail": "This draft is under a legal hold and cannot be deleted."}, status=400
             )
         except DjangoValidationError as error:
             return Response({"detail": error.messages[0]}, status=status.HTTP_400_BAD_REQUEST)

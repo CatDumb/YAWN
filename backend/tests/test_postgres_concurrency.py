@@ -11,8 +11,8 @@ from django.utils import timezone
 
 from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
 from apps.audit.models import AuditEvent
-from apps.work_logs import approvals, assignments, services
-from apps.work_logs.models import WorkInOfficeRecord
+from apps.work_logs import approvals, assignments, lifecycle, services
+from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -193,3 +193,27 @@ def test_two_reassignments_at_once_keep_one_successor(monkeypatch, pair):
     assert current.effective_to == start - timedelta(days=1)
     successor = ManagerAssignment.objects.exclude(pk=current.pk).get()
     assert successor.manager == others[statuses.index(201)]
+
+
+def test_two_companies_advance_at_once_without_deadlock(monkeypatch, db):
+    companies = [Company.objects.create(name=slug, slug=slug) for slug in ("a", "b")]
+    start = timezone.localdate() + timedelta(days=10)
+    for company in companies:
+        FiscalPeriod.objects.create(company=company, name="FY", start_date=start, end_date=start)
+    barrier = Barrier(2, timeout=20)
+    synchronize = lifecycle.synchronize_current_base_locations
+
+    def synchronize_together(**kwargs):
+        barrier.wait()  # Both transactions already hold their own company lock.
+        return synchronize(**kwargs)
+
+    monkeypatch.setattr(lifecycle, "synchronize_current_base_locations", synchronize_together)
+
+    def advance(company):
+        try:
+            return lifecycle.advance_fiscal_period_states(company=company)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(advance, companies)) == [0, 0]

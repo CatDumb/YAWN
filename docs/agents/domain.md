@@ -73,16 +73,20 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 
 - States: `upcoming`, `active`, `reconciliation`, `final`. Periods cannot overlap. One may be active.
 - `reconciliation_cutoff` defaults to the end of the company day 14 days after `end_date`.
-- Nobody edits the state by hand: it is read-only in Django Admin, and only `upcoming` periods can be
-  deleted there. Saving a period in Django Admin and the daily job both derive it.
+- Nobody edits the state by hand: it is read-only in Django Admin. After `upcoming`, the company and
+  start date are read-only too, and the period cannot be deleted there. Saving a period in Django Admin and the daily job both derive it.
 - `advance_fiscal_period_states` saves the date-derived state. Becoming active requires complete rule
   coverage for all three assignment statuses.
 - `run_finalization` runs three checkpointed steps: expire unresolved claims, freeze one
   `FinalizedLedgerRevision` per member, inactive ones included, purge planner data. Then it sets
-  `final`. `input_versions` holds the IDs of the inputs used.
+  `final`. `input_versions` holds the IDs of the inputs used. An inactive member whose ledger cannot be
+  calculated is skipped and listed in the step metadata; for an active member this is an error.
 - A final period blocks all WIO and approval writes. Only `reopen_fiscal_periods` can reopen it, with
   a reason. Finalizing again creates a linked successor revision. The daily job skips reopened periods,
-  so someone must run `finalize_fiscal_period <id>`.
+  so HR must use the Django Admin action `finalize_period`, or an operator must run
+  `finalize_fiscal_period <id>`. The job also needs its own `work_logs.finalization_scheduled` event,
+  written in the 14 days before the cutoff. The admin action requires a reason, and
+  `work_logs.period_finalized` then holds the actor and the reason.
 - Reports for a final period read the frozen ledger, not live records. New data that a frozen report
   must show has to be added to `_as_json_day` in `reports.py`, with a default for old revisions.
 
@@ -96,8 +100,10 @@ exist, but no current code path creates a self-approved record. Managers and HR 
 - A zero denominator shows `N/A`.
 - Assignment status is `benched` without a project, `same_base` when employee and project locations
   match, otherwise `different_base`. All three inputs are effective-dated.
-- A day without a dated base location uses the current one. Saving a dated location therefore first
-  fills any uncovered days before it with the old location, so past ratios do not move.
+- A day without a dated base location uses the current one. Before that
+  current one changes, `set_current_base_location` gives every uncovered earlier day a dated row with
+  the old location, so past ratios do not move. For an employee without a location that row is empty;
+  people cannot enter an empty one. Never update `base_location` in another way.
 - A started or used assignment, rule or location can only get an end date of today or later.
 - A missing rule on an eligible day raises `ValidationError`.
 - A second "self-submitted" stream uses the same denominator and counts every submitted in-office
@@ -137,12 +143,13 @@ Endorsements, evidence and seats must not change any of these numbers.
 - `WorkIntentionSeries` and `WorkIntentionOccurrence` belong to one employee. No other role can read
   them in the product, and the models are not registered in Django Admin.
 - Intentions never add ratio credit and never appear in reports or CSV.
-- Changes write no `AuditEvent`. Logs contain only an error class.
+- Changes write no `AuditEvent`. Only the purge notice does, without content. Logs contain only an error class.
 - Finalization deletes them.
 - Every save creates a series that holds the note, even for one date. A series is deleted with its last
   occurrence (`delete_empty_series`).
 - Planner writes lock the employee's membership row first (`lock_planner`), so two saves for the same
-  date cannot collide.
+  date cannot collide. The purge locks the company's memberships first too, ordered by user and
+  membership. Never lock intentions before their membership: finalization would deadlock.
 
 ## Plan coverage
 
@@ -160,6 +167,56 @@ verified ratio.
 Past and excluded intentions count for nothing. Pending claims are not covered days until approved.
 Example: 10 eligible days at 0.60 expect 6.00. One approved day, two Firm days and one Flexible day
 cover 3 to 4 days and leave a gap of 2.00.
+
+## Seats
+
+- `SeatBooking` has two unique constraints: one seat per person per date, one person per seat per date.
+- Booking is open from today to 14 days ahead in company time, on days without `eligibility_reasons`.
+  Release is also allowed on days that became ineligible. Past bookings are read-only.
+- Lock order: company (HR edits only), user, membership, floor, booking. Every booking and edit locks the
+  floor, so a retirement and a booking cannot interleave.
+- A second choice for a date updates the same row. A lost race returns `409` with the current map.
+- Bookings of an inactive membership or user stay stored, but are hidden, not counted, and released when
+  someone else picks the seat.
+- Retiring a seat or floor releases bookings from today onward. The client sends the count it showed
+  (`expected_releases`); a different count returns `409`.
+- Colleagues get full names only, for today and later. Past days show only the caller's own seat.
+- Seats never read or change WIO records, planner data, credit or ratios.
+
+## Endorsements
+
+`apps/endorsements`. One `Endorsement` per record and colleague, state `requested`, `endorsed` or
+`withdrawn`. All writes are in `services.py` and take the `lock_wio_period` lock first.
+
+- The owner tags up to 5 active colleagues on an in-office record in `draft`, `rejected`, `pending` or
+  `pending_assignment`, and may remove a tag only while it is `requested`.
+- The colleague may set `endorsed` or `withdrawn` at any time until the period stops accepting changes.
+  `withdrawn` straight from `requested` is a decline; the UI labels it so from the history.
+- `visible_requests` is the colleague's privacy boundary: no drafts, in-office only.
+  `EndorsementRequestSerializer` is everything they see: owner name, work date, "In office", their own
+  answer. The record's review state never shows.
+- `save_record` calls `clear_tags` when a draft is deleted or a record is saved as anything but
+  in-office. Any new path that does either must call it too.
+- Tags stay when a claim is approved, rejected, expired or reassigned, and when the owner or the
+  colleague is deactivated. The current approval owner reads them; HR has no view.
+- Colleague search never returns an email address. People who share a name also get their base
+  location, and only if that ties, the last letters of the part before "@".
+
+## Evidence
+
+- The owner adds or removes images while the record is `draft` or `rejected`: at most 3 per record, 20
+  uploads per hour (failed and removed ones count). The record `version` does not change.
+- Viewers: the owner; the manager in `approval_owner_snapshot`; HR of the company. Others get `404`. Anyone
+  but the owner sees an image only when it was stored before the last submission, by the owner or by an HR
+  override, and never on a `not_required` record. A legal hold does not grant viewing.
+- The retention deadline is never stored. `with_purge_after` in `apps/evidence/models.py` derives it from
+  the record's state and timestamps: 90 days after `approved_at`, `rejected_at` or expiry, 90 days after
+  the last change to a draft, at once for `not_required`, and none while a decision is open.
+- An upload commits its row first, then writes the file, then sets `stored_at`. A deletion commits
+  `delete_requested_at` first, then deletes the file, then sets `deleted_at`. The purge finishes either
+  one after an interruption. Rows stay after their file is gone.
+- An `EvidenceHold` keeps the images and blocks removal and draft deletion. It cannot bring back a deletion
+  that is already committed. Purge and hold both lock the record row first.
 
 ## Audit events
 
@@ -193,10 +250,22 @@ Written by current code:
   `work_logs.rejection_correction_extended`
 - Period: `work_logs.period_state_advanced`, `work_logs.finalization_step_completed`,
   `work_logs.record_expired_pending`, `work_logs.period_finalized`, `work_logs.period_reopened`,
-  `work_logs.planner_purge_notified` (also the marker that stops a second notice)
+  `work_logs.finalization_scheduled`, `work_logs.planner_purge_notified` (one per person told, with only
+  the membership ID; it stops a second notice)
 - Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
   `work_logs.transition_baseline_corrected`
+- Seating: `seating.seat_booked`, `seating.booking_moved`, `seating.booking_released` (with `cause`),
+  `seating.floor_created`, `seating.floor_updated`, `seating.floor_retired`, `seating.floor_restored`, the same
+  four for `seating.seat_*`, `seating.floor_plan_saved`, `seating.floor_plan_removed`
+- Endorsements: `endorsements.requested`, `endorsements.endorsed`, `endorsements.withdrawn`,
+  `endorsements.removed` (with `cause`). Their target is `endorsements.Endorsement`, not the record, so
+  they never appear in a record timeline. The endorsement API returns only state and time from them.
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
+
+- Evidence: `evidence.image_added`, `evidence.image_removed` (by the owner), `evidence.image_deleted`
+  (file gone), `evidence.image_viewed` (by anyone but the owner), `evidence.hold_placed`,
+  `evidence.hold_released`. They target the image or hold, not the record, so employees and managers do
+  not see them or the hold reason in the record timeline.
 
 Legacy or migration only: `work_logs.self_approval_undone`,
 `work_logs.self_approval_migrated`, `work_logs.self_approval_migration_reverted`,

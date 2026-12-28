@@ -539,13 +539,7 @@ def test_current_assignment_ends_and_upcoming_one_is_cancelled(world, client):
     "change",
     [
         {"is_active": False},
-        pytest.param(
-            {"role": Role.EMPLOYEE},
-            marks=pytest.mark.xfail(
-                reason="ManagerAssignment.clean refuses it until mvp/p3-core is merged",
-                strict=False,
-            ),
-        ),
+        {"role": Role.EMPLOYEE},
     ],
     ids=["deactivated", "demoted"],
 )

@@ -15,7 +15,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(() => { try { const preference = JSON.parse(localStorage.getItem("yawn.preferences") || "{}"); const theme = preference.theme || "system"; if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = "yawn-" + theme; const browserLanguage = navigator.language.toLowerCase().startsWith("vi") ? "vi" : "en"; document.documentElement.lang = preference.language === "vi" ? "vi" : preference.language === "en" ? "en" : browserLanguage; document.documentElement.dataset.reducedMotion = preference.reduced_motion ? "reduce" : ""; document.documentElement.dataset.navigation = localStorage.getItem("yawn.navigation-collapsed") === "true" ? "collapsed" : "expanded"; } catch { document.documentElement.dataset.navigation = "expanded"; } })();`,
+            __html: `(() => { try { let preference = JSON.parse(localStorage.getItem("yawn.preferences") || "{}"); if (location.pathname === "/" && !preference.chosen) preference = {}; const theme = preference.theme || "system"; if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = "yawn-" + theme; const browserLanguage = navigator.language.toLowerCase().startsWith("vi") ? "vi" : "en"; document.documentElement.lang = preference.language === "vi" ? "vi" : preference.language === "en" ? "en" : browserLanguage; document.documentElement.dataset.reducedMotion = preference.reduced_motion ? "reduce" : ""; document.documentElement.dataset.navigation = localStorage.getItem("yawn.navigation-collapsed") === "true" ? "collapsed" : "expanded"; } catch { document.documentElement.dataset.navigation = "expanded"; } })();`,
           }}
         />
       </head>

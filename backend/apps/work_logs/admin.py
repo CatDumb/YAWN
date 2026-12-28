@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 
 from django import forms
@@ -7,10 +8,12 @@ from django.db import transaction
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import strip_tags
 
 from apps.accounts.models import CompanyMembership
 from apps.audit.models import AuditEvent
+from apps.work_logs.finalization import run_finalization
 from apps.work_logs.lifecycle import advance_fiscal_period_states
 from apps.work_logs.models import (
     ApprovedLeave,
@@ -26,6 +29,7 @@ from apps.work_logs.models import (
     WioTransitionBaseline,
     WorkInOfficeRecord,
 )
+from apps.work_logs.planner import employees_awaiting_purge_notice, purge_notices
 from apps.work_logs.services import (
     audit_record,
     company_today,
@@ -39,8 +43,10 @@ from apps.work_logs.services import (
     save_transition_baseline,
 )
 
+logger = logging.getLogger("wio.admin")
 
-def reason_confirmation(model_admin, request, queryset, *, title, submit_label):
+
+def reason_confirmation(model_admin, request, queryset, *, title, submit_label, effects=()):
     reason = request.POST.get("audit_reason", "").strip()
     error = None
     if request.POST.get("apply"):
@@ -56,6 +62,7 @@ def reason_confirmation(model_admin, request, queryset, *, title, submit_label):
         **model_admin.admin_site.each_context(request),
         "title": title,
         "objects": queryset,
+        "effects": effects,
         "opts": model_admin.model._meta,
         "action_name": request.POST.get("action", ""),
         "submit_label": submit_label,
@@ -157,15 +164,11 @@ class AuditedAdmin(admin.ModelAdmin):
 class FiscalPeriodAdmin(AuditedAdmin):
     list_display = ("name", "company", "start_date", "end_date", "reconciliation_cutoff", "state")
     list_filter = ("company", "state")
-    actions = ("clone_selected_period", "reopen_for_correction")
+    actions = ("clone_selected_period", "reopen_for_correction", "finalize_period")
+    started_readonly_fields = ("company", "start_date")
     # Finalization must expire, freeze and purge, so the state is never typed in by hand.
     readonly_fields = ("state", "reopened_at", "reopened_by")
-    final_readonly_fields = (
-        "company",
-        "start_date",
-        "end_date",
-        "reconciliation_cutoff",
-    )
+    final_readonly_fields = ("end_date", "reconciliation_cutoff")
 
     def has_delete_permission(self, request, obj=None):
         if obj is not None and obj.state != FiscalPeriod.State.UPCOMING:
@@ -185,8 +188,10 @@ class FiscalPeriodAdmin(AuditedAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = super().get_readonly_fields(request, obj)
+        if obj and obj.state != FiscalPeriod.State.UPCOMING:
+            readonly_fields = (*readonly_fields, *self.started_readonly_fields)
         if obj and obj.state == FiscalPeriod.State.FINAL:
-            return (*readonly_fields, *self.final_readonly_fields)
+            readonly_fields = (*readonly_fields, *self.final_readonly_fields)
         return readonly_fields
 
     def get_changeform_initial_data(self, request):
@@ -236,8 +241,69 @@ class FiscalPeriodAdmin(AuditedAdmin):
             reason=reason,
         )
 
+    @admin.action(description="Finalize selected period after its cutoff")
+    def finalize_period(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(request, "Select one period to finalize.", messages.ERROR)
+            return None
+        period = queryset.get()
+        if period.state == FiscalPeriod.State.FINAL:
+            self.message_user(request, f"{period} is already final.", messages.ERROR)
+            return None
+        if timezone.now() < period.reconciliation_cutoff:
+            self.message_user(request, f"{period} has not reached its cutoff.", messages.ERROR)
+            return None
+        reason, response = reason_confirmation(
+            self,
+            request,
+            queryset,
+            title="Finalize fiscal period",
+            submit_label="Finalize period",
+            effects=self._finalization_effects(period),
+        )
+        if response:
+            return response
+        try:
+            run_finalization(period.pk, actor=request.user, reason=reason)
+        except ValidationError as error:
+            failure = error.messages[0]
+        except Exception as error:
+            logger.error(
+                "admin_finalization_failed", extra={"error_class": error.__class__.__name__}
+            )
+            failure = "An unexpected error occurred. Try again, or ask an operator."
+        else:
+            self.message_user(request, f"{period} is final.", messages.SUCCESS)
+            return None
+        self.message_user(
+            request, f"{period} was not finalized and nothing changed: {failure}", messages.ERROR
+        )
+        return None
 
-@admin.register(ProjectStatusRule)
+    def _finalization_effects(self, period):
+        pending = WorkInOfficeRecord.objects.filter(
+            employee__company=period.company,
+            work_date__range=(period.start_date, period.end_date),
+            review_state__in=(
+                WorkInOfficeRecord.ReviewState.PENDING,
+                WorkInOfficeRecord.ReviewState.PENDING_ASSIGNMENT,
+            ),
+        ).count()
+        # Yes or no only: how many people use Planner is private.
+        if employees_awaiting_purge_notice(period).exists():
+            notice = "Warning: not everyone with Planner data was sent the purge notice."
+        elif purge_notices(period).exists():
+            notice = "The Planner purge notice was sent."
+        else:
+            notice = "No Planner purge notice was sent, and none is outstanding."
+        return (
+            f"Pending claims that expire without credit: {pending}",
+            f"Member ledgers that freeze: {period.company.memberships.count()}",
+            "Private Planner data for this period is deleted for good.",
+            notice,
+        )
+
+
 class EffectiveDatedAdmin(AuditedAdmin):
     list_display = ("__str__", "effective_from", "effective_to")
 
@@ -246,6 +312,31 @@ class EffectiveDatedAdmin(AuditedAdmin):
             super().delete_model(request, obj)
         except ValidationError as error:
             self.message_user(request, error.messages[0], messages.ERROR)
+
+
+@admin.register(ProjectStatusRule)
+class ProjectStatusRuleAdmin(EffectiveDatedAdmin):
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.effective_to is None:
+            return
+        next_day = obj.effective_to + timedelta(days=1)
+        has_successor = (
+            ProjectStatusRule.objects.filter(
+                company=obj.company,
+                assignment_status=obj.assignment_status,
+                effective_from__lte=next_day,
+            )
+            .exclude(effective_to__lt=next_day)
+            .exists()
+        )
+        if not has_successor:
+            self.message_user(
+                request,
+                f"No {obj.get_assignment_status_display()} rule covers {next_day}. Add the next "
+                "rule, or reports for later days will fail.",
+                messages.WARNING,
+            )
 
 
 @admin.register(EmployeeProjectAssignment, EmployeeBaseLocationAssignment)
@@ -516,6 +607,8 @@ class WorkInOfficeRecordAdmin(EmployeeScopedAdmin):
                 reverse_approved_record(record=record, actor=request.user, reason=reason)
             except ValidationError as error:
                 self.message_user(request, f"{record}: {error.messages[0]}", messages.ERROR)
+            except RuntimeError:
+                self.message_user(request, f"{record}: record changed.", messages.ERROR)
 
 
 class TransitionBaselineAdminForm(forms.ModelForm):

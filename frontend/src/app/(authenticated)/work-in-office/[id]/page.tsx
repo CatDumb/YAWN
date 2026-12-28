@@ -15,6 +15,7 @@ import {
   auditStateLabel,
 } from "@/features/work-in-office/audit-labels";
 import { AppPage } from "@/features/app-shell/app-page";
+import { EndorsementPanel } from "@/features/endorsements/endorsement-panel";
 import { userFacingError } from "@/lib/errors";
 import { roleLabel } from "@/lib/labels";
 import { RecordForm } from "@/features/work-in-office/record-form";
@@ -108,7 +109,10 @@ export default function WorkInOfficeDetailPage({
         ) : null}
         {record ? (
           <>
-            <RecordForm record={record} />
+            <RecordForm
+              onReloaded={(latest) => setRecord({ ...record, ...latest })}
+              record={record}
+            />
             {record.review_state === "draft" ? (
               <div className="mt-4 text-right">
                 <button
@@ -119,6 +123,9 @@ export default function WorkInOfficeDetailPage({
                   {copy.deleteDraft}
                 </button>
               </div>
+            ) : null}
+            {record.location_choice === "in_office" ? (
+              <EndorsementPanel recordId={record.id} />
             ) : null}
             <section className="card bg-base-200 mt-6 shadow-sm">
               <div className="card-body">

@@ -28,6 +28,7 @@ def bootstrap() -> None:
     from django.core.management import call_command
 
     from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
+    from apps.work_logs.models import BaseLocation
 
     call_command("migrate", interactive=False, verbosity=0)
     company = Company.objects.create(
@@ -82,6 +83,59 @@ def bootstrap() -> None:
     ManagerAssignment.objects.create(
         employee=employee,
         manager=manager,
+        effective_from=date(2026, 7, 29),
+    )
+    # Seating journey. Separate people, so that other journeys keep their own state.
+    BaseLocation.objects.create(company=company, name="E2E Office", code="e2e-office")
+    for email, first_name, role in (
+        ("e2e.seat-hr@example.com", "Hana", CompanyMembership.Role.HR_ADMIN),
+        ("e2e.seat-one@example.com", "Ann", CompanyMembership.Role.EMPLOYEE),
+        ("e2e.seat-two@example.com", "Bob", CompanyMembership.Role.EMPLOYEE),
+    ):
+        CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(email=email, first_name=first_name, last_name="Seat"),
+        )
+
+    # endorsements.spec.ts has its own people, so the other journeys keep an empty queue.
+    tagger, _, approver = (
+        CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(
+                email=f"e2e.{first_name.lower()}@example.com",
+                first_name=first_name,
+                last_name=last_name,
+            ),
+        )
+        for first_name, last_name, role in (
+            ("Tara", "Tagger", CompanyMembership.Role.EMPLOYEE),
+            ("Cora", "Colleague", CompanyMembership.Role.EMPLOYEE),
+            ("Mona", "Approver", CompanyMembership.Role.MANAGER),
+        )
+    )
+    ManagerAssignment.objects.create(
+        employee=tagger,
+        manager=approver,
+        effective_from=date(2026, 7, 29),
+    )
+
+    # The evidence journey has its own people, so its claims stay out of the other specs' queues.
+    evidence = {}
+    for name, role in (
+        ("photographer", CompanyMembership.Role.EMPLOYEE),
+        ("evidence-manager", CompanyMembership.Role.MANAGER),
+        ("evidence-colleague", CompanyMembership.Role.EMPLOYEE),
+    ):
+        evidence[name] = CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(email=f"e2e.{name}@example.com"),
+        )
+    ManagerAssignment.objects.create(
+        employee=evidence["photographer"],
+        manager=evidence["evidence-manager"],
         effective_from=date(2026, 7, 29),
     )
 

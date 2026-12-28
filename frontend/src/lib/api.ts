@@ -14,7 +14,7 @@ function getCookie(name: string): string | undefined {
     ?.split("=")[1];
 }
 
-async function getCsrfToken(): Promise<string | undefined> {
+export async function getCsrfToken(): Promise<string | undefined> {
   const cookieToken = getCookie("csrftoken");
   if (cookieToken) return decodeURIComponent(cookieToken);
   if (csrfToken) return csrfToken;
@@ -45,6 +45,11 @@ async function getCsrfToken(): Promise<string | undefined> {
 
 function isOtpVerifyPath(path: string): boolean {
   return path.replace(/\/+$/, "").endsWith("/auth/otp/verify");
+}
+
+/** Absolute API address, for elements such as <img> that load by themselves. */
+export function apiUrl(path: string) {
+  return `${API_URL}${path}`;
 }
 
 export async function apiFetch(

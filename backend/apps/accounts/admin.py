@@ -396,6 +396,12 @@ class ManagerAssignmentAdmin(AuditedAccountsAdmin):
     ]
     audit_fields = ("employee_id", "manager_id", "effective_from", "effective_to", "is_active")
 
+    def get_readonly_fields(self, request, obj=None):
+        # Only the end date of a started assignment can change, even if the manager was demoted.
+        if obj and obj.has_started:
+            return ("manager", "employee", "is_active", "effective_from")
+        return ()
+
     def _allowed(self, request, obj=None):
         if not _is_identity_admin(request.user):
             return False

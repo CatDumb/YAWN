@@ -58,8 +58,11 @@ export default function SettingsPage() {
     ]).then(async ([preferenceResponse, contextResponse]) => {
       if (preferenceResponse.ok) {
         const saved = (await preferenceResponse.json()) as Preference;
-        setPreference(saved);
-        applyPreference(saved);
+        // An untouched account row holds defaults, not a choice, so keep what is on screen.
+        if (saved.version > 1) {
+          setPreference(saved);
+          applyPreference(saved);
+        } else setPreference({ ...saved, ...displayedPreference() });
       }
       if (contextResponse.ok)
         setContext((await contextResponse.json()) as Context);
@@ -85,9 +88,11 @@ export default function SettingsPage() {
   async function logOut() {
     const response = await apiFetch("/api/v1/auth/logout/", { method: "POST" });
     // Full page load on purpose: it drops all in-memory data of the signed-out user.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    if (response.ok) window.location.assign("/");
-    else setMessage(copy.logoutFailed);
+    if (response.ok) {
+      window.dispatchEvent(new Event("yawn:signed-out"));
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/");
+    } else setMessage(copy.logoutFailed);
   }
 
   return (

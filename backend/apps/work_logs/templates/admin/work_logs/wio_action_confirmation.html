@@ -12,6 +12,10 @@
         </li>
       {% endfor %}
     </ul>
+    {% if effects %}
+      <p>What will happen:</p>
+      <ul>{% for effect in effects %}<li>{{ effect }}</li>{% endfor %}</ul>
+    {% endif %}
     <div class="form-row">
       <label class="required" for="id_audit_reason">Audit reason:</label>
       <textarea id="id_audit_reason" name="audit_reason" maxlength="500" required></textarea>

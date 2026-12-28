@@ -270,7 +270,7 @@ def csv_response(report, *, start_date, end_date, language="en"):
     def reason(value):
         return "; ".join(copy["reasons"].get(part, part) for part in (value or "").split("; "))
 
-    state = copy["states"].get(report["period"].state, report["period"].state)
+    state = copy["states"].get(report["period"].derived_state, report["period"].derived_state)
     writer.writerow([copy["period"], safe(report["period"].name)])
     writer.writerow([copy["period_id"], report["period"].pk])
     writer.writerow([copy["period_state"], safe(state)])
@@ -349,6 +349,7 @@ def freeze_period_ledgers(period):
     # Inactive members too: their report must still work if they are reactivated later.
     employees = period.company.memberships.all()
     created = 0
+    skipped = []
     correction_token = period.reopened_at.isoformat() if period.reopened_at else None
     for employee in employees:
         latest = (
@@ -367,12 +368,18 @@ def freeze_period_ledgers(period):
                 work_date__range=(period.start_date, period.end_date),
             )
         }
-        result = ratio_ledger(
-            employee=employee,
-            start_date=period.start_date,
-            end_date=period.end_date,
-            as_of_date=period.end_date,
-        )
+        try:
+            result = ratio_ledger(
+                employee=employee,
+                start_date=period.start_date,
+                end_date=period.end_date,
+                as_of_date=period.end_date,
+            )
+        except ValidationError:
+            if employee.is_active:
+                raise
+            skipped.append(employee.pk)
+            continue
         input_versions = {
             "frozen_at": timezone.now().isoformat(),
             **_ledger_input_versions(
@@ -403,4 +410,7 @@ def freeze_period_ledgers(period):
             input_versions=input_versions,
         )
         created += 1
-    return {"revisions_created": created}
+    metadata = {"revisions_created": created}
+    if skipped:
+        metadata["skipped_inactive_membership_ids"] = skipped
+    return metadata

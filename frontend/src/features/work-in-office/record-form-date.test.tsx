@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/errors";
 
 const api = vi.hoisted(() => ({
+  getWorkInOffice: vi.fn(),
   getWorkInOfficeMetadata: vi.fn(),
   listWorkInOffice: vi.fn(),
   saveWorkInOffice: vi.fn(),
@@ -71,51 +72,70 @@ describe("RecordForm dates and conflicts", () => {
     expect(screen.getByLabelText("Work date")).toBeDisabled();
   });
 
-  it("carries the input to the existing record after a duplicate conflict", async () => {
-    api.saveWorkInOffice.mockRejectedValue(
+  async function conflictThenReload(latest: object, props = {}) {
+    api.saveWorkInOffice.mockRejectedValueOnce(
       new ApiError("A record already exists for this date.", 409),
     );
-    api.listWorkInOffice.mockResolvedValue([record]);
-    const view = render(<RecordForm initialDate="2026-07-23" />);
+    api.listWorkInOffice.mockResolvedValue([latest]);
+    api.getWorkInOffice.mockResolvedValue(latest);
+    render(<RecordForm initialDate="2026-07-23" {...props} />);
     fireEvent.change(screen.getByLabelText("Did you work in the office?"), {
       target: { value: "in_office" },
     });
-    fireEvent.change(screen.getByLabelText(/Note/), {
+    fireEvent.change(screen.getByLabelText(/^Note/), {
       target: { value: "Client visit" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit record" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Reload latest state" }),
     );
+  }
 
+  it("keeps the input in memory and updates the existing record after a duplicate", async () => {
+    await conflictThenReload({ ...record, note: "Saved elsewhere" });
+
+    expect(
+      await screen.findByText("Saved note: Saved elsewhere"),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/^Note/)).toHaveValue("Client visit");
+    expect(window.sessionStorage).toHaveLength(0);
+    expect(JSON.stringify(window.localStorage)).not.toContain("Client visit");
+    api.saveWorkInOffice.mockResolvedValueOnce({ id: 8 });
+    fireEvent.click(screen.getByRole("button", { name: "Submit record" }));
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith("/work-in-office/8"),
+      expect(api.saveWorkInOffice).toHaveBeenLastCalledWith(
+        expect.objectContaining({ note: "Client visit", version: 3 }),
+        "8",
+        expect.any(String),
+      ),
     );
-    expect(api.listWorkInOffice).toHaveBeenCalledWith(
-      "?work_date=2026-07-23",
-      expect.any(String),
-    );
-    view.unmount();
-    render(<RecordForm record={record} />);
-    expect(screen.getByLabelText(/Note/)).toHaveValue("Client visit");
   });
 
-  it("never shows a carried draft on a locked record", async () => {
-    window.sessionStorage.setItem(
-      "wio-conflict-draft:8",
-      JSON.stringify({ choice: "in_office", note: "Mine" }),
-    );
-    render(
-      <RecordForm
-        record={{
-          ...record,
-          location_choice: "in_office",
-          review_state: "approved",
-          note: "Approved note",
-        }}
-      />,
-    );
+  it("shows the unapplied text when the existing record is locked", async () => {
+    await conflictThenReload({
+      ...record,
+      location_choice: "in_office",
+      review_state: "pending",
+      note: "Server note",
+    });
 
-    expect(screen.getByLabelText(/Note/)).toHaveValue("Approved note");
+    const unapplied = await screen.findByLabelText(
+      "Your input that was not applied",
+    );
+    expect(unapplied).toHaveValue("In office\nClient visit");
+    expect(unapplied).toHaveAttribute("readonly");
+    expect(screen.getByLabelText(/^Note/)).toHaveValue("Server note");
+    expect(screen.getByLabelText(/^Note/)).toBeDisabled();
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it("reloads a stale record in place and tells its page", async () => {
+    const onReloaded = vi.fn();
+    const latest = { ...record, version: 4 };
+    await conflictThenReload(latest, { onReloaded, record });
+
+    await waitFor(() => expect(onReloaded).toHaveBeenCalledWith(latest));
+    expect(api.getWorkInOffice).toHaveBeenCalledWith("8", expect.any(String));
+    expect(screen.getByLabelText(/^Note/)).toHaveValue("Client visit");
   });
 });

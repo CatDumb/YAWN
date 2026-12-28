@@ -43,9 +43,11 @@ From `frontend/`: `npm run test:e2e`. First-time setup: `npx playwright install 
 
 - It starts Django on port 8100 and Next.js on port 3100. Both ports must be free, and it will not
   reuse a running server. If Windows has reserved 8100, set `E2E_BACKEND_PORT` to another port.
-- `tests/e2e/bootstrap.py` deletes and rebuilds `backend/.e2e`, then seeds one company with an employee,
-  a manager and their assignment, an HR user, an employee without a manager and a Vietnamese-language
-  employee. It creates no fiscal period or policy rule.
+- `tests/e2e/bootstrap.py` deletes and rebuilds `backend/.e2e`, then seeds one company, one employee,
+  one manager and one manager assignment, plus one HR user, two employees and a base location for the
+  seating journey, an employee without a manager for `manager-workflow.spec.ts`, three people used only
+  by `endorsements.spec.ts` and three used only by `evidence.spec.ts`. It creates no fiscal period or
+  policy rule.
 - Specs sign in by reading the code from `backend/.e2e/mail`.
 - It uses one worker, and specs share one database. Never run two at once in a checkout.
 - `WIO_FIXED_NOW` is fixed at 2026-07-29 12:00 UTC, so server-side windows such as the 10-second undo
@@ -113,9 +115,9 @@ Django creates `test_my_branch` and drops it afterwards. Use a name of your own,
 with one name collide. If `TEST_DATABASE_URL` or `DJANGO_SETTINGS_MODULE` is already set in your shell,
 a "local" run is not using SQLite.
 
-`tests/test_postgres_concurrency.py` sends two real requests at once: two decisions on one claim, and two
-submissions for one date. SQLite skips these tests. To run only them, add the file name to the command
-above. Copy its `race` helper for new locking code.
+`tests/test_postgres_concurrency.py` runs real simultaneous transactions: two decisions on one claim,
+two submissions for one date, and two companies advancing their periods. SQLite skips these tests. To
+run only them, add the file name to the command above. Copy its `race` helper for new locking code.
 
 | Topic | Difference |
 | --- | --- |

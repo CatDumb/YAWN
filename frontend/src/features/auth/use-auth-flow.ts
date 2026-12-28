@@ -6,15 +6,21 @@ import { useRouter } from "next/navigation";
 import {
   normalizeEmail,
   requestOtp as requestOtpCall,
-  responseDetail,
   submitAccessRequest as submitAccessRequestCall,
   type AccessRequestValues,
   verifyOtp as verifyOtpCall,
 } from "./api";
 import { isCurrentUser } from "./contracts";
+import { rawDetail } from "../../lib/errors";
 import { messagesFor } from "../../lib/i18n";
+import { apiMessage } from "../../lib/labels";
 import { useLanguage } from "../../lib/preferences";
 
+/** Kept as a key, so the text follows a language switch. */
+type Message = {
+  key: keyof ReturnType<typeof messagesFor>["auth"];
+  detail?: string | null;
+};
 type AuthView = "access-request" | "access-confirmed" | "login";
 
 export const OTP_LENGTH = 6;
@@ -24,13 +30,13 @@ export function useAuthFlow() {
   const router = useRouter();
   const copy = messagesFor(useLanguage()).auth;
   const [view, setView] = useState<AuthView>("access-request");
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Message | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
   const [challengeId, setChallengeId] = useState("");
   const [otpCode, setOtpCode] = useState("");
-  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState<Message | null>(null);
   const [otpRequested, setOtpRequested] = useState(false);
   const [resendSecondsRemaining, setResendSecondsRemaining] = useState(0);
 
@@ -62,12 +68,12 @@ export function useAuthFlow() {
     try {
       const response = await submitAccessRequestCall(values);
       if (!response.ok) {
-        setError(await responseDetail(response, copy.requestFailed));
+        setError({ key: "requestFailed", detail: await rawDetail(response) });
         return;
       }
       setView("access-confirmed");
     } catch {
-      setError(copy.requestOffline);
+      setError({ key: "requestOffline" });
     } finally {
       setIsSubmitting(false);
     }
@@ -81,7 +87,10 @@ export function useAuthFlow() {
     try {
       const response = await requestOtpCall(email);
       if (!response.ok) {
-        setError(await responseDetail(response, copy.codeRequestFailed));
+        setError({
+          key: "codeRequestFailed",
+          detail: await rawDetail(response),
+        });
         return;
       }
       const data: unknown = await response.json();
@@ -93,7 +102,7 @@ export function useAuthFlow() {
           ? data.challenge_id
           : "";
       if (!returnedChallengeId) {
-        setError(copy.codeRequestFailed);
+        setError({ key: "codeRequestFailed" });
         return;
       }
       setLoginEmail(email);
@@ -101,9 +110,9 @@ export function useAuthFlow() {
       setOtpCode("");
       setOtpRequested(true);
       setResendSecondsRemaining(OTP_RESEND_SECONDS);
-      setNotice(copy.codeSent);
+      setNotice({ key: "codeSent" });
     } catch {
-      setError(copy.codeRequestOffline);
+      setError({ key: "codeRequestOffline" });
     } finally {
       setIsSubmitting(false);
     }
@@ -128,24 +137,24 @@ export function useAuthFlow() {
     setNotice(null);
     setOtpError(null);
     if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(otpCode)) {
-      setOtpError(copy.codeFormat);
+      setOtpError({ key: "codeFormat" });
       return;
     }
     setIsSubmitting(true);
     try {
       const response = await verifyOtpCall(challengeId, loginEmail, otpCode);
       if (!response.ok) {
-        setError(await responseDetail(response, copy.codeRejected));
+        setError({ key: "codeRejected", detail: await rawDetail(response) });
         return;
       }
       const data: unknown = await response.json();
       if (!isCurrentUser(data)) {
-        setError(copy.signInFailed);
+        setError({ key: "signInFailed" });
         return;
       }
       router.replace("/dashboard");
     } catch {
-      setError(copy.verifyOffline);
+      setError({ key: "verifyOffline" });
     } finally {
       setIsSubmitting(false);
     }
@@ -182,17 +191,23 @@ export function useAuthFlow() {
     setResendSecondsRemaining(0);
   }
 
+  const text = (message: Message | null) =>
+    message &&
+    (message.detail
+      ? apiMessage(message.detail, copy[message.key])
+      : copy[message.key]);
+
   return {
     accessRequest: {
       submit: submitAccessRequest,
     },
     copy,
-    error,
+    error: text(error),
     isSubmitting,
     login: {
       email: loginEmail,
       otpCode,
-      otpError,
+      otpError: text(otpError),
       otpRequested,
       requestOtp,
       resendOtp,
@@ -201,7 +216,7 @@ export function useAuthFlow() {
       showEmailEntry,
       verifyOtp,
     },
-    notice,
+    notice: text(notice),
     showAccessRequest,
     showLogin,
     view,

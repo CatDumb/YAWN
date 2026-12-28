@@ -6,10 +6,7 @@ Confirmed in the code, or by running it, on 2026-12-28 unless marked as inferred
 
 These are present now. Check whether they are still there before relying on this list.
 
-1. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
-   does it.
-2. **The purge notice can repeat.** `notify_planner_purge` stops at the first failed address, and the next
-   daily run mails everyone again. It stops after one complete run or at the cutoff.
+None known. Add new ones here.
 
 ## Backend
 
@@ -53,17 +50,21 @@ These are present now. Check whether they are still there before relying on this
   not listed, so add new employee-facing messages there. `labels.test.ts` fails when a listed text changes in Python.
 - **`new Date("YYYY-MM-DD")` is UTC.** Existing code adds `T00:00:00` for local display. Take today's date
   from `/api/v1/work-in-office/meta/`, not from the browser.
+- **Date inputs break while typing** when they are controlled and ignore or react to an empty value: a
+  half-typed date reads as `""`. With `min` and `max` in one year, Chrome also locks the year and types its
+  digits as a month. See the date input in `features/seating/seat-picker.tsx`.
 - **i18n checks skip new feature folders** until they are added to `phase3Roots`.
 
 ## For Phase 6
 
-- `mvp-plan.md` calls the storage alias `evidence`; `decisions.md` and the settings call it `private`. Use
-  `private`.
 - `STORAGES["default"]` has no `MEDIA_ROOT`, so a file field without an explicit storage would write into
   the working directory (inferred).
-- The 90-day deadline must be cleared on every path that leaves a decided state: `undo_approval`,
-  `reverse_approved_record`, and a correction in `save_record`. `mvp-plan.md` names undo and
-  resubmission but not reversal by HR.
+- A new review state needs a line in `with_purge_after` (`apps/evidence/models.py`), or its images are kept
+  for ever. Any new write to an `expired_pending` record moves its deadline, because expiry has no
+  timestamp of its own and `updated_at` stands in.
+- Session authentication parses the request body for its CSRF check, before the view method runs. Refuse
+  a large body in `dispatch`, as `RecordEvidenceView` does.
+- DaisyUI turns a `figure` inside a `card` into a flex row.
 - Daily deletion has to go in the `cleanup` loop or another scheduler. Give it its own line ending in
   `|| echo ...`, so that one failure does not skip the rest.
 - Deleting a draft deletes the record row. A database cascade does not remove objects from storage, so
@@ -81,7 +82,7 @@ The code is right in each row.
 | `phase_3_docs/overall.md` sections 4 and 9 | `/approvals` is for managers only. | HR also uses it, for claim ownership. |
 | `phase_3_docs/overall.md` section 18 | HR reads the audit trail in Django Admin. | `AuditEvent` is not registered there. |
 | `phase_3_docs/overall.md` section 20 | `/reports/ratio/`, `/reports/ratio/export/`, `/intentions/`. | `/reports/`, `/reports/csv/`, `/planner/`. |
-| `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs` and the API. | They do not. |
+| `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs`. | They are in `apps/endorsements`. |
 | `ROADMAP.md` Phase 8 | Languages and theme switch are future work. | Built in Phase 3. |
 | `docs/testing.md` | `scripts/check.ps1` is the full local gate. | It skips `i18n:check` and end-to-end tests. |
 | `docs/testing.md`, `TECHSTACK.md` | Vitest covers frontend utilities. | It also covers pages and components. |

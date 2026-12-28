@@ -36,19 +36,29 @@ Configure backend deployment secrets with Gmail SMTP values from YAWN's dedicate
 - Private S3-compatible bucket for evidence and floor plans: `WIO_PRIVATE_S3_BUCKET`, plus
   `WIO_PRIVATE_S3_ENDPOINT_URL`, `WIO_PRIVATE_S3_REGION`, `WIO_PRIVATE_S3_ACCESS_KEY_ID` and
   `WIO_PRIVATE_S3_SECRET_ACCESS_KEY` as the provider needs. Block all public access on the bucket.
+  - The key needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects, and `s3:ListBucket`
+    on the bucket. Without `s3:ListBucket`, S3 answers `403` instead of `404` for a missing file, and YAWN
+    reports a storage failure.
+  - Warning: keep bucket versioning off, or add a lifecycle rule that expires old versions soon. On a
+    versioned bucket a delete only hides the file, so photos survive their retention deadline.
 
 Production fails startup if `WIO_PRIVATE_S3_BUCKET` is absent. It also fails if SMTP host, port, credentials, TLS, sender, or `WIO_APP_URL` is absent
 or invalid. Compose reads root ignored `.env`, using console mail unless its SMTP values replace the
 defaults in `.env.example`; `backend/.env` affects only direct Django processes. Recreate `backend`
 and `cleanup` after changing Compose mail values. Deploy the Compose stack with production settings
 and host secrets. Its `cleanup` service waits for database/backend health, then runs
-`purge_expired_otps --hours 24`, `clearsessions` and `run_fiscal_jobs` every 24 hours. Each runs even
-if another fails. A host that does not use Compose must schedule the same three commands daily.
+`purge_expired_otps --hours 24`, `clearsessions`, `purge_expired_evidence` and `run_fiscal_jobs`
+every 24 hours. Each runs even if another fails. A host that does not use Compose must schedule the same four commands daily.
 
 `run_fiscal_jobs` moves fiscal periods to the state their dates require, mails the Planner purge notice
 from 14 days before the cutoff, and finalizes periods past their cutoff: it expires open claims,
-freezes the ledgers and purges Planner data. Repeating it is safe. It skips periods that HR/admin
-reopened; run `python manage.py finalize_fiscal_period <id>` for those after the correction.
+freezes the ledgers and purges Planner data. Repeating it is safe, and each person gets the notice once.
+
+Two kinds of period are never finalized automatically: those HR/admin reopened, and those the job did not
+see during the 14 days before their cutoff, such as old periods on the first run. Nobody was warned
+about the second kind, and expiry and purging cannot be undone. The job log names each one daily.
+Review it, then use the Django Admin action **Finalize selected period after its cutoff**, or run
+`python manage.py finalize_fiscal_period <id>`.
 
 Release test: submit public request, approve in Admin, receive approval email, open homepage,
 request Gmail OTP, verify frontend session, wait 60 seconds, resend, then confirm logout and login

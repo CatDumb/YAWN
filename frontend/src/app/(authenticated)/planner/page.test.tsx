@@ -9,11 +9,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { apiFetch, search } = vi.hoisted(() => ({
+const { apiFetch, getCsrfToken, search } = vi.hoisted(() => ({
   apiFetch: vi.fn(),
+  getCsrfToken: vi.fn(async () => "token"),
   search: { value: "" },
 }));
-vi.mock("@/lib/api", () => ({ apiFetch }));
+vi.mock("@/lib/api", () => ({ apiFetch, getCsrfToken }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search.value),
 }));
@@ -73,6 +74,14 @@ function respond(url: string, init?: RequestInit) {
     );
   if (url.startsWith("/api/v1/dashboard/heatmap/")) return json([]);
   return json([]);
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
 }
 
 const calls = (method: string) =>
@@ -167,6 +176,79 @@ describe("PlannerPage", () => {
         .getAllByRole("button")
         .filter((button) => button.tabIndex === 0),
     ).toHaveLength(1);
+  });
+
+  it("leaves browser shortcuts on a calendar day alone", async () => {
+    render(<PlannerPage />);
+
+    const today = await day(/^Jul 24, 2026/);
+    today.focus();
+    // fireEvent returns false when the page prevented the browser's own action.
+    expect(fireEvent.keyDown(today, { altKey: true, key: "ArrowLeft" })).toBe(
+      true,
+    );
+    expect(today).toHaveFocus();
+    expect(fireEvent.keyDown(today, { key: "ArrowLeft" })).toBe(false);
+  });
+
+  it("ignores a slow retry for a month that is no longer shown", async () => {
+    const slowJuly = deferred<Response>();
+    let julyRequests = 0;
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("month=07")) {
+        julyRequests += 1;
+        return julyRequests === 1 ? json({}, 503) : slowJuly.promise;
+      }
+      if (url.endsWith("month=08"))
+        return json([
+          { date: "2026-08-03", ineligible_reason: "Public holiday" },
+        ]);
+      return respond(url, init);
+    });
+    render(<PlannerPage />);
+
+    const alert = await screen.findByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await day(/^Aug 3.*public holiday/);
+    await act(async () => slowJuly.resolve(json([])));
+
+    expect(await day(/^Aug 3.*public holiday/)).toBeVisible();
+  });
+
+  it("keeps the newest list and coverage when an older response is slow", async () => {
+    const slow: Array<ReturnType<typeof deferred<Response>>> = [];
+    let hold = false;
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (hold && !init?.method && /planner\/(projection\/)?$/.test(url)) {
+        const request = deferred<Response>();
+        slow.push(request);
+        return request.promise;
+      }
+      return respond(url, init);
+    });
+    render(<PlannerPage />);
+    await screen.findByText(/covers 3 of/);
+    hold = true;
+
+    for (const count of [2, 4]) {
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(slow).toHaveLength(count));
+    }
+    const coverage = (days: number) =>
+      json({ minimum_covered_days: days, maximum_covered_days: days });
+    await act(async () => {
+      slow[2].resolve(json([{ ...intention, location: "home" }]));
+      slow[3].resolve(coverage(9));
+    });
+    await act(async () => {
+      slow[0].resolve(json([intention]));
+      slow[1].resolve(coverage(8));
+    });
+
+    expect(screen.getByText("Firm Home")).toBeVisible();
+    expect(screen.getByText(/covers 9 of/)).toBeVisible();
   });
 
   it("explains days that cannot be planned", async () => {
@@ -279,6 +361,7 @@ describe("PlannerPage", () => {
     it("reaches the server when the employee leaves inside the undo window", async () => {
       const view = await deletePlan();
       expect(calls("DELETE")).toHaveLength(0);
+      expect(getCsrfToken).toHaveBeenCalled();
 
       view.unmount();
 
@@ -308,6 +391,82 @@ describe("PlannerPage", () => {
       view.unmount();
 
       expect(calls("DELETE")).toHaveLength(0);
+    });
+
+    const second = { ...intention, id: 5, date: "2026-07-30" };
+    const deleteButtons = () =>
+      screen.getAllByRole("button", { name: "Delete" });
+
+    it("keeps a second delete undoable while the first is on its way", async () => {
+      intentions = [intention, second];
+      const first = deferred<Response>();
+      apiFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+        init?.method === "DELETE" ? first.promise : respond(url, init),
+      );
+      render(<PlannerPage />);
+      await waitFor(() => expect(deleteButtons()).toHaveLength(2));
+      vi.useFakeTimers();
+      fireEvent.click(deleteButtons()[0]);
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+      fireEvent.click(deleteButtons()[0]);
+      intentions = [second];
+      await act(async () => first.resolve(json(null, 204)));
+
+      expect(calls("DELETE")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(calls("DELETE")).toHaveLength(1);
+      expect(deleteButtons()).toHaveLength(1);
+    });
+
+    it("sends both deletes when a second one starts at once", async () => {
+      intentions = [intention, second];
+      const view = render(<PlannerPage />);
+      await waitFor(() => expect(deleteButtons()).toHaveLength(2));
+
+      fireEvent.click(deleteButtons()[0]);
+      fireEvent.click(deleteButtons()[0]);
+      view.unmount();
+
+      expect(calls("DELETE").map(([url]) => url)).toEqual([
+        path,
+        "/api/v1/planner/5/?version=3",
+      ]);
+    });
+
+    it("reports a failed delete even when another action follows", async () => {
+      intentions = [intention, second];
+      apiFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+        init?.method === "DELETE"
+          ? json({ detail: "stale" }, 409)
+          : respond(url, init),
+      );
+      render(<PlannerPage />);
+      await waitFor(() => expect(deleteButtons()).toHaveLength(2));
+
+      fireEvent.click(deleteButtons()[0]);
+      fireEvent.click(deleteButtons()[0]);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Jul 28, 2026: this intention was not deleted.",
+      );
+
+      // Saving an edit sends the second delete first. Its failure must stay visible too.
+      fireEvent.click(await day(/^Jul 28/));
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(
+        await screen.findByText("Private intention updated."),
+      ).toBeVisible();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Jul 28, 2026.*Jul 30, 2026/,
+      );
+      fireEvent.click(
+        within(screen.getByRole("alert")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
     });
 
     it("is sent after five seconds and refreshes plan coverage", async () => {

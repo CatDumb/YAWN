@@ -13,8 +13,19 @@ from apps.work_logs.models import WorkInOfficeRecord
 def person(language=None):
     user = User.objects.create_user(email="Employee@example.com")
     if language:
-        UserPreference.objects.create(user=user, language=language)
+        UserPreference.objects.create(user=user, language=language, version=2)
     return user
+
+
+@pytest.mark.django_db(transaction=True)
+def test_untouched_default_preference_is_not_a_choice_of_english():
+    user = person()
+    UserPreference.objects.create(user=user)
+
+    schedule_otp_email_delivery(recipient=user.email, code="123456")
+
+    assert "sign-in code is 123456" in mail.outbox[0].body
+    assert "Mã đăng nhập YAWN của bạn là 123456" in mail.outbox[0].body
 
 
 @pytest.mark.django_db(transaction=True)

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import environ
@@ -39,6 +40,9 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.work_logs",
     "apps.audit",
+    "apps.seating",
+    "apps.endorsements",
+    "apps.evidence",
 ]
 
 MIDDLEWARE = [
@@ -212,10 +216,21 @@ LOGGING = {
 }
 
 
+def without_file_keys(value):
+    """Mask private file names. S3 calls put them in breadcrumbs, spans and error messages."""
+    if isinstance(value, str):
+        return re.sub(r"[0-9a-f]{32}\.jpg", "[file]", value)
+    if isinstance(value, dict):
+        return {key: without_file_keys(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [without_file_keys(item) for item in value]
+    return value
+
+
 def drop_query_string(event, _hint):
     """Query strings can carry the employee name a manager searched for."""
     event.get("request", {}).pop("query_string", None)
-    return event
+    return without_file_keys(event)
 
 
 SENTRY_DSN = env("SENTRY_DSN", default="")

@@ -6,6 +6,7 @@ import { AppPage } from "@/features/app-shell/app-page";
 import { apiFetch } from "@/lib/api";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
 import { assignmentLabel, formatDay, roleLabel } from "@/lib/labels";
+import { displayedPreference } from "@/lib/preferences";
 
 type Profile = {
   legal_name: string;
@@ -59,7 +60,10 @@ export default function ProfilePage() {
         setProfile((await profileResponse.json()) as Profile);
       if (preferenceResponse.ok) {
         const saved = (await preferenceResponse.json()) as Preference;
-        setPreference(saved);
+        // Do not save the defaults of an untouched row over what is on screen.
+        setPreference(
+          saved.version > 1 ? saved : { ...saved, ...displayedPreference() },
+        );
         setDisplayName(saved.display_name);
       }
     });

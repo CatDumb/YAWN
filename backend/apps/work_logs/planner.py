@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils.html import strip_tags
 
 from apps.accounts.models import CompanyMembership, UserPreference
+from apps.audit.models import AuditEvent
 from apps.work_logs.models import (
     ApprovedLeave,
     CompanyHoliday,
@@ -21,6 +22,9 @@ from apps.work_logs.ratio import ratio_ledger
 from apps.work_logs.services import company_today, eligibility_reason
 
 logger = logging.getLogger("wio.planner")
+
+
+PLANNER_PURGE_NOTICE_EVENT = "work_logs.planner_purge_notified"
 
 
 class PlannerPurgeNotificationDeliveryError(Exception):
@@ -46,19 +50,33 @@ PLANNER_PURGE_EMAIL = {
 }
 
 
-def notify_planner_purge(period):
-    """Notify affected users before purge without exposing private intention content."""
-    employees = (
+def purge_notices(period):
+    return AuditEvent.objects.filter(
+        event_type=PLANNER_PURGE_NOTICE_EVENT,
+        target_type="work_logs.FiscalPeriod",
+        target_id=str(period.pk),
+    )
+
+
+def employees_awaiting_purge_notice(period):
+    already_told = set(purge_notices(period).values_list("metadata__membership_id", flat=True))
+    return (
         CompanyMembership.objects.filter(
             company=period.company,
             intentions__date__range=(period.start_date, period.end_date),
         )
+        .exclude(pk__in=already_told)
         .select_related("user")
         .distinct()
         .order_by("pk")
     )
+
+
+def notify_planner_purge(period):
+    """Notify each affected user once, without exposing private intention content."""
     sent = 0
-    for employee in employees:
+    failure = None
+    for employee in employees_awaiting_purge_notice(period):
         preference = UserPreference.objects.filter(user=employee.user).first()
         language = preference.language if preference else UserPreference.Language.ENGLISH
         copy = PLANNER_PURGE_EMAIL.get(
@@ -84,8 +102,17 @@ def notify_planner_purge(period):
                 "planner_purge_notification_failed",
                 extra={"error_class": error.__class__.__name__},
             )
-            raise PlannerPurgeNotificationDeliveryError from error
+            failure = error
+            continue
+        AuditEvent.objects.create(
+            event_type=PLANNER_PURGE_NOTICE_EVENT,
+            target_type="work_logs.FiscalPeriod",
+            target_id=str(period.pk),
+            metadata={"membership_id": employee.pk},
+        )
         sent += 1
+    if failure is not None:
+        raise PlannerPurgeNotificationDeliveryError from failure
     return {"notifications_sent": sent}
 
 
@@ -417,6 +444,14 @@ def save_intentions(
 @transaction.atomic
 def purge_intentions_for_period(period):
     """Remove private contents only after all fiscal finalization steps can commit."""
+    # Planner writes lock the membership before its intentions, so take the memberships first here
+    # too. The order matches the bulk membership actions in the admin.
+    list(
+        CompanyMembership.objects.select_for_update(no_key=True)
+        .filter(company=period.company)
+        .order_by("user_id", "pk")
+        .values_list("pk", flat=True)
+    )
     occurrences = WorkIntentionOccurrence.objects.filter(
         employee__company=period.company,
         date__range=(period.start_date, period.end_date),

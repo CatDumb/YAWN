@@ -14,7 +14,7 @@ A rejected claim can be corrected until its deadline. Correcting it to **In offi
 
 ## Cutoff and reopening
 
-At the reconciliation cutoff, unresolved claims become `expired_pending`. After HR/admin reopens the fiscal period, the Django Admin action **Reverse approved or expired records for audited correction** returns an expired claim to its manager, or to `pending_assignment`, with a required reason. Rejections in a reopened period get the normal one-day correction deadline. The scheduled jobs never close a reopened period; an operator runs `python manage.py finalize_fiscal_period <id>` when corrections are done.
+At the reconciliation cutoff, unresolved claims become `expired_pending`. After HR/admin reopens the fiscal period, the Django Admin action **Reverse approved or expired records for audited correction** returns an expired claim to its manager, or to `pending_assignment`, with a required reason. Rejections in a reopened period get the normal one-day correction deadline. The daily jobs never close a reopened period; when corrections are done, HR/admin uses the Django Admin action **Finalize selected period after its cutoff**, which shows the consequences and requires a reason.
 
 `draft` and `not_required` claims receive no credit. In-office claims in `pending`, `pending_assignment`, `approved`, `rejected`, and `expired_pending` count in the self-submitted stream; only `approved` counts in the Approved stream.
 
