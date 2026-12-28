@@ -129,7 +129,7 @@ are in [docs/agents/decisions.md](docs/agents/decisions.md).
 - Frontend deploys to Vercel.
 - Django API deploys as a Docker service on Render or equivalent managed container platform.
 - PostgreSQL uses managed hosting with automated backups.
-- Evidence images use private S3-compatible object storage, not container or server disk.
+- Evidence images use private Cloudflare R2 storage, not container or server disk.
 - CI builds and tests Docker images before deployment.
 - Production deployment runs migrations before starting the new application version.
 - Use separate development, staging, and production environments.

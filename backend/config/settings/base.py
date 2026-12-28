@@ -104,16 +104,24 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 # Evidence and floor plans. Never add a URL route here: views check access and stream files.
-WIO_PRIVATE_S3_BUCKET = env("WIO_PRIVATE_S3_BUCKET", default="")
-if WIO_PRIVATE_S3_BUCKET:
+WIO_R2_BUCKET = env("WIO_R2_BUCKET", default="")
+WIO_R2_ACCOUNT_ID = env("WIO_R2_ACCOUNT_ID", default="")
+WIO_R2_ACCESS_KEY_ID = env("WIO_R2_ACCESS_KEY_ID", default="")
+WIO_R2_SECRET_ACCESS_KEY = env("WIO_R2_SECRET_ACCESS_KEY", default="")
+if WIO_R2_BUCKET:
+    # Cloudflare R2 speaks the S3 protocol, so the S3 storage class is the right one.
     STORAGES["private"] = {
         "BACKEND": "storages.backends.s3.S3Storage",
         "OPTIONS": {
-            "bucket_name": WIO_PRIVATE_S3_BUCKET,
-            "endpoint_url": env("WIO_PRIVATE_S3_ENDPOINT_URL", default="") or None,
-            "region_name": env("WIO_PRIVATE_S3_REGION", default="") or None,
-            "access_key": env("WIO_PRIVATE_S3_ACCESS_KEY_ID", default="") or None,
-            "secret_key": env("WIO_PRIVATE_S3_SECRET_ACCESS_KEY", default="") or None,
+            "bucket_name": WIO_R2_BUCKET,
+            # Override only for a bucket with a jurisdiction (such as eu) or the local R2 server.
+            "endpoint_url": env("WIO_R2_ENDPOINT_URL", default="")
+            or f"https://{WIO_R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+            "region_name": "auto",
+            "addressing_style": "path",
+            "signature_version": "s3v4",
+            "access_key": WIO_R2_ACCESS_KEY_ID,
+            "secret_key": WIO_R2_SECRET_ACCESS_KEY,
             "default_acl": None,
             "querystring_auth": True,
             "file_overwrite": False,

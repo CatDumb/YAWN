@@ -32,7 +32,7 @@ Django REST Framework exposes REST APIs for users, work logs, approvals, endorse
 
 - PostgreSQL
 - Django email OTP authentication flow
-- S3-compatible private object storage for evidence images
+- Private Cloudflare R2 bucket for evidence images and floor plans, through its S3-compatible API
 - Vercel for frontend deployment
 - Render or equivalent managed container hosting for Django backend
 - Docker and Docker Compose

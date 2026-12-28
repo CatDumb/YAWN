@@ -62,7 +62,7 @@ def visible_images(membership):
 
 
 def read_image(image):
-    # Read it whole: S3 opens lazily, and a view must not be audited before the photo arrived.
+    # Read it whole: R2 opens lazily, and a view must not be audited before the photo arrived.
     with storages["private"].open(image.storage_key) as file:
         return file.read()
 

@@ -112,7 +112,7 @@ language, or English and Vietnamese together when the person has not saved a pre
 ## Private files
 
 Evidence photos and floor plans go through `apps.common.images.sanitize_image` into the `private` entry in
-`STORAGES` (a local folder, or S3 when `WIO_PRIVATE_S3_BUCKET` is set). Use `storages["private"]`, never the
+`STORAGES` (a local folder, or Cloudflare R2 when `WIO_R2_BUCKET` is set). Use `storages["private"]`, never the
 `default` storage. Containers run as non-root and their file system is not persistent.
 
 ## Not built

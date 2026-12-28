@@ -60,8 +60,8 @@ has touched. Work from top to bottom; the first section prepares data for the re
 
 ## Before production
 
-- Set `WIO_PRIVATE_S3_BUCKET` and its credentials. Production does not start without it. Block public
-  access, and keep versioning off or expire old versions; otherwise deleted photos remain.
+- Create the Cloudflare R2 bucket and set its four settings; see "Cloudflare R2" in
+  [infrastructure](infrastructure.md#cloudflare-r2). Production does not start without them.
 - If the host does not run Compose, schedule these daily: `purge_expired_otps --hours 24`,
   `clearsessions`, `run_fiscal_jobs`, `purge_expired_evidence`, `purge_orphan_floor_plans`.
 - Merging to `main` starts the staging workflow.

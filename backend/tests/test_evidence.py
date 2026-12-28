@@ -472,7 +472,7 @@ def test_hr_submitting_a_draft_shows_its_photos(world, settings):
 
 
 def test_view_is_not_audited_when_reading_fails_after_opening(world, monkeypatch):
-    # S3 answers the open with metadata only and downloads on the first read.
+    # R2 answers the open with metadata only and downloads on the first read.
     record = world.draft()
     image = world.add(record)
     world.submit(record)

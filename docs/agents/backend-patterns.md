@@ -93,7 +93,7 @@ Sentry (`drop_query_string`).
 ## Private files
 
 Pass uploads through `sanitize_image` in `apps/common/images.py`, store them in `storages["private"]`, and
-stream them from a view that checks access. Never return a storage URL. S3 opens lazily, so read the file
+stream them from a view that checks access. Never return a storage URL. R2 opens lazily, so read the file
 before you audit a view. Name files `<folder>/<32 hex digits>.jpg`: the Sentry filter in
 `config/settings/base.py` masks exactly that form.
 

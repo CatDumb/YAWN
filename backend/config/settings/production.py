@@ -15,8 +15,15 @@ if not env("DJANGO_ALLOWED_HOSTS", default=""):  # noqa: F405
 
 
 def _validate_private_storage():
-    if not WIO_PRIVATE_S3_BUCKET:  # noqa: F405
-        raise ImproperlyConfigured("WIO_PRIVATE_S3_BUCKET must be set in production.")
+    required = {
+        "WIO_R2_BUCKET": WIO_R2_BUCKET,  # noqa: F405
+        "WIO_R2_ACCOUNT_ID": WIO_R2_ACCOUNT_ID,  # noqa: F405
+        "WIO_R2_ACCESS_KEY_ID": WIO_R2_ACCESS_KEY_ID,  # noqa: F405
+        "WIO_R2_SECRET_ACCESS_KEY": WIO_R2_SECRET_ACCESS_KEY,  # noqa: F405
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise ImproperlyConfigured(f"Production requires {', '.join(missing)}.")
 
 
 _validate_private_storage()
