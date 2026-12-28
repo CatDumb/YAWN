@@ -9,9 +9,7 @@ These are present now. Check whether they are still there before relying on this
 1. **The Administration link has no target in the frontend.** `AppShell` links to `/admin/` on the
    frontend origin, and Next.js has no such route or rewrite. It works only behind a proxy that sends
    `/admin/` to Django (inferred).
-2. **HR cannot close a reopened period from the browser.** Only the `finalize_fiscal_period` command
-   does it. The same goes for periods that were past their cutoff before the daily job first ran.
-3. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
+2. **Reports and Dashboard still have text for automatic self-approval** (`selfApprovalExplanation`).
    The API always returns `self_approval_applies: false`.
 
 ## Backend
