@@ -25,6 +25,9 @@ COPY --chown=wio:wio . .
 
 RUN DJANGO_SETTINGS_MODULE=config.settings.test python manage.py collectstatic --noinput
 
+# The private-media volume takes its ownership from this directory.
+RUN mkdir -p /data/private && chown -R wio:wio /data/private
+
 USER wio
 EXPOSE 8000
 

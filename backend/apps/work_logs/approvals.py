@@ -5,8 +5,13 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import transaction
+from django.db.models import CharField, Exists, OuterRef, Subquery
+from django.db.models.functions import Cast
 
 from apps.accounts.models import CompanyMembership, User, UserPreference
+from apps.accounts.services import localized_email, saved_language
+from apps.audit.models import AuditEvent
+from apps.common.text import fold_text
 from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 from apps.work_logs.services import (
     audit_record,
@@ -16,6 +21,18 @@ from apps.work_logs.services import (
 )
 
 logger = logging.getLogger("wio.approvals")
+RECORD_TARGET = "work_logs.WorkInOfficeRecord"
+DECISION_EVENTS = {
+    "approved": "work_logs.record_approved",
+    "rejected": "work_logs.record_rejected",
+}
+# Events after which an earlier decision on the same record no longer stands.
+DECISION_ENDING_EVENTS = (
+    "work_logs.approval_undone",
+    "work_logs.approval_reversed_by_admin",
+    "work_logs.record_resubmitted",
+    "work_logs.record_rejection_corrected_not_in_office",
+)
 
 
 class RejectionEmailDeliveryError(Exception):
@@ -23,30 +40,28 @@ class RejectionEmailDeliveryError(Exception):
 
 
 REJECTION_EMAIL = {
-    UserPreference.Language.ENGLISH: {
-        "subject": "Your work-in-office record needs correction",
-        "message": ("Your {date} work-in-office record is Rejected. Open {url} to correct it."),
-    },
-    UserPreference.Language.VIETNAMESE: {
-        "subject": "Bản ghi làm việc tại văn phòng cần sửa",
-        "message": (
-            "Bản ghi làm việc tại văn phòng ngày {date} của bạn bị từ chối. Mở {url} để sửa."
-        ),
-    },
+    UserPreference.Language.ENGLISH: (
+        "Your work-in-office record needs correction",
+        "Your work-in-office record for {date:%B} {date.day}, {date.year} was rejected. "
+        "Open {url} to correct it.",
+    ),
+    UserPreference.Language.VIETNAMESE: (
+        "Bản ghi làm việc tại văn phòng cần sửa",
+        "Bản ghi làm việc tại văn phòng ngày {date:%d/%m/%Y} của bạn bị từ chối. Mở {url} để sửa.",
+    ),
 }
 
 
 def send_rejection_email(record):
-    preference = UserPreference.objects.filter(user=record.employee.user).first()
-    language = preference.language if preference else UserPreference.Language.ENGLISH
-    copy = REJECTION_EMAIL.get(language, REJECTION_EMAIL[UserPreference.Language.ENGLISH])
+    recipient = record.employee.user.email
+    subject, message = localized_email(REJECTION_EMAIL, saved_language(recipient))
     url = f"{settings.WIO_APP_URL}/work-in-office/{record.pk}"
     try:
         send_mail(
-            subject=copy["subject"],
-            message=copy["message"].format(date=record.work_date.isoformat(), url=url),
+            subject=subject,
+            message=message.format(date=record.work_date, url=url),
             from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[record.employee.user.email],
+            recipient_list=[recipient],
             fail_silently=False,
         )
     except Exception as error:
@@ -78,11 +93,80 @@ def role_membership(user, role, label):
     return membership
 
 
-def scoped_pending(manager):
+def _owned_claims(manager):
+    """Claims this manager may decide: never their own, whatever the snapshot says."""
     return WorkInOfficeRecord.objects.filter(
         employee__company=manager.company,
-        review_state=WorkInOfficeRecord.ReviewState.PENDING,
         approval_owner_snapshot__membership_id=manager.pk,
+    ).exclude(employee=manager)
+
+
+def scoped_pending(manager):
+    return _owned_claims(manager).filter(review_state=WorkInOfficeRecord.ReviewState.PENDING)
+
+
+def _members_matching(company, search):
+    # shortcut: folds every name of the company in Python, store a folded column past ~10k members
+    wanted = fold_text(search)
+    people = CompanyMembership.objects.filter(company=company).values_list(
+        "pk", "user__first_name", "user__last_name", "user__email"
+    )
+    return [
+        pk
+        for pk, first_name, last_name, email in people
+        if wanted in fold_text(f"{first_name} {last_name}") or wanted in fold_text(email)
+    ]
+
+
+def filter_claims(
+    records, *, company, search="", start_date=None, end_date=None, reconciliation_only=False
+):
+    """Annotate ``is_reconciliation`` and apply the filters shared by queue and history."""
+    records = records.annotate(
+        is_reconciliation=Exists(
+            FiscalPeriod.objects.filter(
+                company=company,
+                state=FiscalPeriod.State.RECONCILIATION,
+                start_date__lte=OuterRef("work_date"),
+                end_date__gte=OuterRef("work_date"),
+            )
+        )
+    )
+    if search:
+        records = records.filter(employee__in=_members_matching(company, search))
+    if start_date:
+        records = records.filter(work_date__gte=start_date)
+    if end_date:
+        records = records.filter(work_date__lte=end_date)
+    if reconciliation_only:
+        records = records.filter(is_reconciliation=True)
+    return records
+
+
+def decision_events(manager, *, outcome=None, **filters):
+    """Decisions this manager made, newest first, whatever happened to the claim later."""
+    records = filter_claims(
+        WorkInOfficeRecord.objects.filter(employee__company=manager.company).exclude(
+            employee=manager
+        ),
+        company=manager.company,
+        **filters,
+    )
+    ended_by = AuditEvent.objects.filter(
+        target_type=RECORD_TARGET,
+        target_id=OuterRef("target_id"),
+        event_type__in=DECISION_ENDING_EVENTS,
+        pk__gt=OuterRef("pk"),
+    ).order_by("pk")
+    return (
+        AuditEvent.objects.filter(
+            actor=manager.user,
+            target_type=RECORD_TARGET,
+            event_type__in=[DECISION_EVENTS[outcome]] if outcome else DECISION_EVENTS.values(),
+            target_id__in=records.annotate(key=Cast("pk", CharField())).values("key"),
+        )
+        .annotate(ended_by=Subquery(ended_by.values("event_type")[:1]))
+        .order_by("-created_at", "-pk")
     )
 
 
@@ -110,9 +194,11 @@ def _locked_actor_scope(*, membership, role, label):
 
 
 def _locked_scoped_record(*, manager, record_id):
-    identity = scoped_pending(manager).select_related("employee").filter(pk=record_id).first()
+    identity = _owned_claims(manager).select_related("employee").filter(pk=record_id).first()
     if identity is None:
         raise ValidationError("Claim is unavailable or outside your assignment scope.")
+    if identity.review_state != WorkInOfficeRecord.ReviewState.PENDING:
+        raise RuntimeError("stale")
     period = lock_wio_period(
         company_id=identity.employee.company_id,
         work_date=identity.work_date,
@@ -122,9 +208,11 @@ def _locked_scoped_record(*, manager, record_id):
         role=CompanyMembership.Role.MANAGER,
         label="manager",
     )
-    record = scoped_pending(manager).select_for_update().filter(pk=record_id).first()
+    record = _owned_claims(manager).select_for_update(of=("self",)).filter(pk=record_id).first()
     if record is None:
         raise ValidationError("Claim is unavailable or outside your assignment scope.")
+    if record.review_state != WorkInOfficeRecord.ReviewState.PENDING:
+        raise RuntimeError("stale")
     return record, period, manager
 
 
@@ -150,6 +238,36 @@ def approve_record(*, manager, record_id, version):
     )
     audit_record(actor=manager.user, event_type="work_logs.record_approved", record=record)
     return record
+
+
+def approve_batch(*, manager, items):
+    """Approve each claim in its own transaction, so one failure leaves the others saved.
+
+    Locks never outlive one item, and items run in primary-key order, so overlapping batches
+    cannot wait for each other in a circle.
+    """
+    results = {}
+    for item in sorted(items, key=lambda item: item["id"]):
+        record_id = item["id"]
+        try:
+            record = approve_record(manager=manager, record_id=record_id, version=item["version"])
+        except RuntimeError:
+            result = {
+                "status": "changed",
+                "detail": "Claim changed. Reload latest state and retry.",
+            }
+        except ValidationError as error:
+            result = {"status": "refused", "detail": error.messages[0]}
+        except Exception as error:
+            logger.error("approval_batch_item_failed", extra={"error_class": type(error).__name__})
+            result = {
+                "status": "failed",
+                "detail": "Approval action is temporarily unavailable. Try again later.",
+            }
+        else:
+            result = {"status": "approved", "version": record.version}
+        results[record_id] = {"id": record_id, **result}
+    return [results[item["id"]] for item in items]
 
 
 @transaction.atomic
@@ -253,7 +371,7 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
         label="HR/admin",
     )
     record = (
-        WorkInOfficeRecord.objects.select_for_update()
+        WorkInOfficeRecord.objects.select_for_update(of=("self",))
         .filter(
             pk=record_id,
             employee__company=hr.company,
@@ -287,6 +405,8 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
         )
     if manager is None:
         raise ValidationError("Choose an active manager in the same company.")
+    if manager.pk == record.employee_id:
+        raise ValidationError("Choose a manager other than the person who made this claim.")
     previous_state = record.review_state
     previous_manager_id = record.approval_owner_snapshot.get("membership_id")
     if (
@@ -322,8 +442,9 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
 @transaction.atomic
 def expire_pending_for_period(period):
     period = FiscalPeriod.objects.select_for_update().get(pk=period.pk)
+    # Without `of`, PostgreSQL also locks the joined memberships, in an order that can deadlock.
     records = list(
-        WorkInOfficeRecord.objects.select_for_update().filter(
+        WorkInOfficeRecord.objects.select_for_update(of=("self",)).filter(
             employee__company=period.company,
             work_date__range=(period.start_date, period.end_date),
             review_state__in=[

@@ -86,7 +86,7 @@ def test_later_eligibility_change_dynamically_excludes_saved_intention(
     assert edit.status_code == 400
     assert edit.json() == {"detail": "Excluded intentions are read-only. Delete it instead."}
     assert projected.status_code == 200
-    assert projected.json()["minimum_planned_fraction"] == "0"
+    assert projected.json()["minimum_covered_days"] == 0
     assert projected.json()["firm_office_days"] == 0
     occurrence.refresh_from_db()
     assert occurrence.excluded_reason == ""

@@ -28,6 +28,10 @@ def _allow_final_period_mutation():
         _final_period_mutation_allowed.reset(token)
 
 
+# Same origin that migration 0008 gives locations without a fiscal period.
+LOCATION_HISTORY_START = date(1970, 1, 1)
+
+
 class EffectiveDatedModel(models.Model):
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
@@ -65,6 +69,40 @@ class EffectiveDatedModel(models.Model):
     def _started(self, *, company):
         today = timezone.now().astimezone(ZoneInfo(company.timezone)).date()
         return self.effective_from <= today
+
+
+def set_current_base_location(owner, version):
+    """Make ``version`` the fallback location for undated days.
+
+    Days before it that no dated row covers first get a row holding the old fallback, even an empty
+    one, so past ratios keep their result. Returns whether the fallback changed.
+    """
+    if owner.base_location_id == version.base_location_id:
+        return False
+    one_day = timedelta(days=1)
+    gaps = []
+    uncovered_from = LOCATION_HISTORY_START
+    earlier = owner.base_location_assignments.filter(effective_from__lt=version.effective_from)
+    for row in earlier.order_by("effective_from", "pk"):
+        if row.effective_from > uncovered_from:
+            gaps.append((uncovered_from, row.effective_from - one_day))
+        covered_through = row.effective_to or version.effective_from
+        uncovered_from = max(uncovered_from, covered_through + one_day)
+    if uncovered_from < version.effective_from:
+        gaps.append((uncovered_from, version.effective_from - one_day))
+    history = type(version)
+    # bulk_create skips validation, which rightly refuses an empty location from a person.
+    history.objects.bulk_create(
+        history(
+            **{history.location_owner: owner},
+            base_location_id=owner.base_location_id,
+            effective_from=start,
+            effective_to=end,
+        )
+        for start, end in gaps
+    )
+    type(owner).objects.filter(pk=owner.pk).update(base_location_id=version.base_location_id)
+    return True
 
 
 class FiscalPeriod(models.Model):  # noqa: DJ012
@@ -222,6 +260,8 @@ class Project(models.Model):
 
 
 class EmployeeBaseLocationAssignment(EffectiveDatedModel):
+    location_owner = "employee"
+
     employee = models.ForeignKey(
         CompanyMembership,
         on_delete=models.PROTECT,
@@ -230,6 +270,7 @@ class EmployeeBaseLocationAssignment(EffectiveDatedModel):
     base_location = models.ForeignKey(
         BaseLocation,
         on_delete=models.PROTECT,
+        null=True,  # Only for days before a person had any location; forms still require one.
         related_name="employee_assignments",
     )
     created_at = models.DateTimeField(auto_now_add=True)
@@ -259,16 +300,14 @@ class EmployeeBaseLocationAssignment(EffectiveDatedModel):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+        employee = CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
         self.full_clean()
         super().save(*args, **kwargs)
         today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
         if self.effective_from <= today and (
             self.effective_to is None or self.effective_to >= today
         ):
-            CompanyMembership.objects.filter(pk=self.employee_id).update(
-                base_location_id=self.base_location_id
-            )
+            set_current_base_location(employee, self)
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
@@ -278,10 +317,12 @@ class EmployeeBaseLocationAssignment(EffectiveDatedModel):
         return super().delete(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.employee} / {self.base_location}"
+        return f"{self.employee} / {self.base_location or 'no base location'}"
 
 
 class ProjectBaseLocationAssignment(EffectiveDatedModel):
+    location_owner = "project"
+
     project = models.ForeignKey(
         Project,
         on_delete=models.PROTECT,
@@ -319,16 +360,14 @@ class ProjectBaseLocationAssignment(EffectiveDatedModel):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        Project.objects.select_for_update().get(pk=self.project_id)
+        project = Project.objects.select_for_update().get(pk=self.project_id)
         self.full_clean()
         super().save(*args, **kwargs)
         today = timezone.now().astimezone(ZoneInfo(self.project.company.timezone)).date()
         if self.effective_from <= today and (
             self.effective_to is None or self.effective_to >= today
         ):
-            Project.objects.filter(pk=self.project_id).update(
-                base_location_id=self.base_location_id
-            )
+            set_current_base_location(project, self)
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
@@ -359,8 +398,6 @@ class EmployeeProjectAssignment(EffectiveDatedModel):
                 immutable_fields=("employee_id", "project_id", "effective_from"),
                 label="employee project-assignment",
             )
-        if self.pk and WorkInOfficeRecord.objects.filter(assignment_snapshot__id=self.pk).exists():
-            raise ValidationError("Historically used assignments cannot be changed.")
         if (
             self.employee_id
             and self.project_id
@@ -424,11 +461,6 @@ class ProjectStatusRule(EffectiveDatedModel):
                 ),
                 label="policy-rule",
             )
-        if (
-            self.pk
-            and WorkInOfficeRecord.objects.filter(policy_snapshot__rule__id=self.pk).exists()
-        ):
-            raise ValidationError("Historically used policy rules cannot be changed.")
         if not 0 <= self.expected_fraction <= 1:
             raise ValidationError("Expected fraction must be between zero and one.")
         overlaps = (

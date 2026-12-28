@@ -1,10 +1,33 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import {
+  approveClaims,
+  BatchBar,
+  BatchOutcome,
+  type BatchReport,
+} from "@/features/approvals/batch-approval";
+import {
+  ApprovalViews,
+  ClaimFilters,
+  localizedDateTime,
+  QueuePagination,
+} from "@/features/approvals/list-controls";
+import { useQueryState } from "@/features/approvals/query-state";
+import { RejectionForm } from "@/features/approvals/rejection-form";
+import {
+  auditActionLabel,
+  auditStateLabel,
+} from "@/features/work-in-office/audit-labels";
+import { EndorsementSummary } from "@/features/endorsements/endorsement-summary";
+import { EvidenceViewer } from "@/features/evidence/evidence-viewer";
 import { apiFetch } from "@/lib/api";
+import { responseDetail } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { formatDay } from "@/lib/labels";
 
 type Claim = {
   id: number;
@@ -31,10 +54,8 @@ type ManagerAuditPage = {
 };
 type Role = "employee" | "manager" | "hr_admin" | null;
 type ApprovalsCopy = ReturnType<typeof messagesFor>["approvals"];
-type WorkInOfficeCopy = ReturnType<typeof messagesFor>["workInOffice"];
-type ApprovalCount = { count?: number; oldest_submitted_at?: string | null };
+type ApprovalCount = { oldest_submitted_at?: string | null };
 
-const PAGE_SIZE = 50;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 function oldestSubmittedTime(claims: Claim[]): number | null {
@@ -55,77 +76,59 @@ function oldestPendingAgeLabel(oldest: number, copy: ApprovalsCopy) {
   return formatMessage(copy.oldestPendingManyDays, { days });
 }
 
-function localizedDateTime(value: string, language: "en" | "vi") {
-  return new Intl.DateTimeFormat(language === "vi" ? "vi-VN" : "en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function auditActionLabel(eventType: string, copy: ApprovalsCopy) {
-  const labels: Record<string, string> = {
-    "work_logs.record_submitted": copy.auditSubmitted,
-    "work_logs.record_rejected": copy.auditRejected,
-    "work_logs.record_resubmitted": copy.auditResubmitted,
-    "work_logs.record_approved": copy.auditApproved,
-    "work_logs.record_pending_assignment_resolved":
-      copy.auditAssignmentResolved,
-    "work_logs.record_pending_reassigned": copy.auditReassigned,
-  };
-  return labels[eventType] ?? copy.auditUnknown;
-}
-
-function auditStateLabel(value: string | number, copy: WorkInOfficeCopy) {
-  const labels: Record<string, string> = {
-    pending: copy.statePending,
-    pending_assignment: copy.statePendingAssignment,
-    approved: copy.stateApproved,
-    rejected: copy.stateRejected,
-  };
-  return labels[String(value)] ?? String(value);
-}
-
-function QueuePagination({
+function ClaimNote({
+  claimId,
   copy,
-  hasNext,
-  onNext,
-  onPrevious,
-  page,
 }: {
+  claimId: number;
   copy: ApprovalsCopy;
-  hasNext: boolean;
-  onNext: () => void;
-  onPrevious: () => void;
-  page: number;
 }) {
-  if (page === 1 && !hasNext) return null;
+  const [note, setNote] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  async function toggle() {
+    if (note !== null) {
+      setNote(null);
+      return;
+    }
+    setFailed(false);
+    setLoading(true);
+    try {
+      const response = await apiFetch(`/api/v1/approvals/${claimId}/`);
+      if (response.ok)
+        setNote(((await response.json()) as { note: string }).note);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
-    <nav
-      aria-label={copy.paginationLabel}
-      className="flex flex-wrap items-center justify-between gap-3"
-    >
-      <span className="text-base-content/60 text-sm">
-        {formatMessage(copy.pageLabel, { page })}
-      </span>
-      <div className="join">
-        <button
-          className="btn btn-sm join-item"
-          disabled={page === 1}
-          onClick={onPrevious}
-          type="button"
-        >
-          {copy.previousPage}
-        </button>
-        <button
-          className="btn btn-sm join-item"
-          disabled={!hasNext}
-          onClick={onNext}
-          type="button"
-        >
-          {copy.nextPage}
-        </button>
-      </div>
-    </nav>
+    <div className="min-w-40 space-y-1">
+      <span>{copy.noteAvailable}</span>
+      <button
+        aria-expanded={note !== null}
+        className="btn btn-sm btn-ghost"
+        disabled={loading}
+        onClick={() => void toggle()}
+        type="button"
+      >
+        {note === null ? copy.readNote : copy.hideNote}
+      </button>
+      {note !== null ? (
+        <p className="wrap-anywhere whitespace-pre-wrap" role="status">
+          {note}
+        </p>
+      ) : null}
+      {failed ? (
+        <p className="text-error text-sm" role="alert">
+          {copy.noteLoadFailed}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -151,7 +154,7 @@ function ClaimSummary({
       </div>
       <div>
         <dt className="text-base-content/60">{copy.workDate}</dt>
-        <dd className="font-medium">{claim.work_date}</dd>
+        <dd className="font-medium">{formatDay(claim.work_date)}</dd>
       </div>
       <div>
         <dt className="text-base-content/60">{copy.submitted}</dt>
@@ -169,7 +172,7 @@ function ClaimSummary({
   );
 }
 
-export default function ApprovalsPage() {
+function ApprovalsContent() {
   const language = languageFromDocument();
   const messages = messagesFor(language);
   const copy = messages.approvals;
@@ -187,9 +190,12 @@ export default function ApprovalsPage() {
   const [undo, setUndo] = useState<Claim | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyClaim, setBusyClaim] = useState<number | null>(null);
-  const [page, setPage] = useState(1);
-  const [managerQueueCount, setManagerQueueCount] = useState(0);
-  const [assignmentHasNext, setAssignmentHasNext] = useState(false);
+  const { apiQuery, applyFilters, filtered, filters, page, showPage } =
+    useQueryState();
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [batchReport, setBatchReport] = useState<BatchReport | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [hasNext, setHasNext] = useState(false);
   const [oldestPendingTime, setOldestPendingTime] = useState<number | null>(
     null,
   );
@@ -200,8 +206,29 @@ export default function ApprovalsPage() {
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const timelineClaimRef = useRef<number | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [shownQuery, setShownQuery] = useState(apiQuery);
+
+  // Another page or filter shows other claims, also after the browser's back button.
+  if (shownQuery !== apiQuery) {
+    setShownQuery(apiQuery);
+    setLoading(true);
+    setClaims([]);
+    setPendingAssignments([]);
+    setSelected(new Set());
+    setBatchReport(null);
+    setRejecting(null);
+    setReason("");
+    setAssigning(null);
+    setAssigneeId("");
+    setAssignmentReason("");
+    setTimelineClaim(null);
+    setTimelineEvents([]);
+    setTimelineNextPage(null);
+    setTimelineError(null);
+  }
 
   useEffect(() => {
+    let superseded = false;
     async function load() {
       const loadMessages = messagesFor(language);
       const loadCopy = loadMessages.approvals;
@@ -209,6 +236,7 @@ export default function ApprovalsPage() {
       setLoading(true);
       try {
         const current = await apiFetch("/api/v1/users/me/");
+        if (superseded) return;
         if (!current.ok) {
           setError(loadCopy.notAuthorized);
           return;
@@ -216,68 +244,90 @@ export default function ApprovalsPage() {
         const user = (await current.json()) as {
           memberships: Array<{ role: Role }>;
         };
+        if (superseded) return;
         const currentRole = user.memberships[0]?.role ?? null;
         setRole(currentRole);
         if (currentRole === "manager") {
-          setAssignmentHasNext(false);
           const [response, countResponse] = await Promise.all([
-            apiFetch(`/api/v1/approvals/?page=${page}`),
+            apiFetch(`/api/v1/approvals/?${apiQuery}`),
             apiFetch("/api/v1/approvals/count/"),
           ]);
+          if (superseded) return;
           if (!response.ok) {
             setError(loadCopy.loadClaimsFailed);
             return;
           }
           const nextClaims = (await response.json()) as Claim[];
+          if (superseded) return;
           setClaims(nextClaims);
+          setHasNext(response.headers.get("X-Has-Next") === "true");
           if (countResponse.ok) {
             const body = (await countResponse.json()) as ApprovalCount;
             const oldest = body.oldest_submitted_at
               ? Date.parse(body.oldest_submitted_at)
               : NaN;
-            setManagerQueueCount(body.count ?? nextClaims.length);
             setOldestPendingTime(Number.isFinite(oldest) ? oldest : null);
           } else {
-            setManagerQueueCount(nextClaims.length);
             setOldestPendingTime(oldestSubmittedTime(nextClaims));
           }
           return;
         }
         if (currentRole === "hr_admin") {
-          setManagerQueueCount(0);
           setOldestPendingTime(null);
           const [pending, managers] = await Promise.all([
             apiFetch(`/api/v1/approvals/ownership/?page=${page}`),
             apiFetch("/api/v1/approvals/assignees/"),
           ]);
+          if (superseded) return;
           if (!pending.ok || !managers.ok) {
             setError(loadCopy.loadAssignmentsFailed);
             return;
           }
           setPendingAssignments((await pending.json()) as Claim[]);
-          setAssignmentHasNext(
-            pending.headers.get("X-Has-Next")?.toLowerCase() === "true",
-          );
+          setHasNext(pending.headers.get("X-Has-Next") === "true");
           setAssignees((await managers.json()) as Assignee[]);
           return;
         }
-        setManagerQueueCount(0);
         setOldestPendingTime(null);
-        setAssignmentHasNext(false);
         setError(loadCopy.notAuthorized);
       } catch {
-        setError(loadMessages.shell.serviceError);
+        if (!superseded) setError(loadMessages.shell.serviceError);
       } finally {
-        setLoading(false);
+        if (!superseded) setLoading(false);
       }
     }
 
     const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [language, page, reloadToken]);
+    return () => {
+      superseded = true;
+      window.clearTimeout(timer);
+    };
+  }, [apiQuery, language, page, reloadToken]);
+
+  const chosen = claims.filter((claim) => selected.has(claim.id));
+
+  function toggleSelected(claimId: number) {
+    const next = new Set(selected);
+    if (!next.delete(claimId)) next.add(claimId);
+    setSelected(next);
+  }
+
+  async function approveSelected() {
+    setError(null);
+    setBatchReport(null);
+    setBatchBusy(true);
+    const report = await approveClaims(chosen, copy);
+    setBatchReport(report);
+    if (!report.unknown)
+      setSelected(new Set(report.failed.map(({ claim }) => claim.id)));
+    setBatchBusy(false);
+    window.dispatchEvent(new Event("yawn:approvals"));
+    setReloadToken((current) => current + 1);
+  }
 
   async function decide(claim: Claim, action: "approve" | "reject") {
     setError(null);
+    setBatchReport(null);
     setBusyClaim(claim.id);
     try {
       const response = await apiFetch(
@@ -292,7 +342,11 @@ export default function ApprovalsPage() {
         },
       );
       if (!response.ok) {
-        setError(copy.decisionChanged);
+        setError(
+          response.status === 409
+            ? copy.decisionChanged
+            : await responseDetail(response, copy.decisionSaveFailed),
+        );
         return;
       }
       const result = (await response.json()) as Claim;
@@ -321,7 +375,11 @@ export default function ApprovalsPage() {
         }),
       });
       if (!response.ok) {
-        setError(copy.assignmentChanged);
+        setError(
+          response.status === 409
+            ? copy.assignmentChanged
+            : await responseDetail(response, copy.assignmentSaveFailed),
+        );
         return;
       }
       setAssigning(null);
@@ -385,18 +443,25 @@ export default function ApprovalsPage() {
   async function undoApproval() {
     if (!undo) return;
     setError(null);
-    const response = await apiFetch(`/api/v1/approvals/${undo.id}/undo/`, {
-      method: "POST",
-      body: JSON.stringify({ version: undo.version }),
-    });
-    if (!response.ok) {
+    try {
+      const response = await apiFetch(`/api/v1/approvals/${undo.id}/undo/`, {
+        method: "POST",
+        body: JSON.stringify({ version: undo.version }),
+      });
+      if (response.status >= 500) {
+        setError(copy.decisionSaveFailed);
+        return;
+      }
       setUndo(null);
-      setError(copy.undoExpired);
-      return;
+      if (!response.ok) {
+        setError(copy.undoExpired);
+        return;
+      }
+      window.dispatchEvent(new Event("yawn:approvals"));
+      setReloadToken((current) => current + 1);
+    } catch {
+      setError(copy.decisionSaveFailed);
     }
-    setUndo(null);
-    window.dispatchEvent(new Event("yawn:approvals"));
-    setReloadToken((current) => current + 1);
   }
 
   useEffect(() => {
@@ -405,22 +470,7 @@ export default function ApprovalsPage() {
     return () => window.clearTimeout(timer);
   }, [undo]);
 
-  function goToPage(nextPage: number) {
-    setRejecting(null);
-    setReason("");
-    setAssigning(null);
-    setAssigneeId("");
-    setAssignmentReason("");
-    timelineClaimRef.current = null;
-    setTimelineClaim(null);
-    setTimelineEvents([]);
-    setTimelineNextPage(null);
-    setTimelineError(null);
-    setPage(Math.max(1, nextPage));
-  }
-
   const oldestPending = role === "manager" ? oldestPendingTime : null;
-  const managerHasNext = page * PAGE_SIZE < managerQueueCount;
   return (
     <AppPage>
       <section className="space-y-6">
@@ -438,6 +488,22 @@ export default function ApprovalsPage() {
             </p>
           ) : null}
         </header>
+        {role === "manager" ? (
+          <>
+            <ApprovalViews copy={copy} current="queue" />
+            <ClaimFilters
+              copy={copy}
+              filters={filters}
+              onApply={applyFilters}
+            />
+          </>
+        ) : null}
+        {role === "hr_admin" ? (
+          <Link className="link" href="/manager-assignments">
+            {copy.assignmentsLink}
+          </Link>
+        ) : null}
+        {batchReport ? <BatchOutcome copy={copy} report={batchReport} /> : null}
         {error ? (
           <div className="alert alert-error" role="alert">
             <span>{error}</span>
@@ -462,10 +528,25 @@ export default function ApprovalsPage() {
           </div>
         ) : null}
         {!loading && role === "manager" && claims.length ? (
+          <BatchBar
+            busy={batchBusy || busyClaim !== null}
+            copy={copy}
+            onApprove={() => void approveSelected()}
+            onSelectAll={(all) =>
+              setSelected(new Set(all ? claims.map(({ id }) => id) : []))
+            }
+            selected={chosen.length}
+            total={claims.length}
+          />
+        ) : null}
+        {!loading && role === "manager" && claims.length ? (
           <div className="overflow-x-auto">
             <table className="table">
               <thead>
                 <tr>
+                  <th>
+                    <span className="sr-only">{copy.select}</span>
+                  </th>
                   <th>{copy.employee}</th>
                   <th>{copy.baseLocation}</th>
                   <th>{copy.workDate}</th>
@@ -478,64 +559,59 @@ export default function ApprovalsPage() {
                 {claims.map((claim) => (
                   <tr key={claim.id}>
                     <td>
+                      <input
+                        aria-label={formatMessage(copy.selectClaim, {
+                          name: claim.employee_name,
+                          date: formatDay(claim.work_date),
+                        })}
+                        checked={selected.has(claim.id)}
+                        className="checkbox"
+                        disabled={batchBusy}
+                        onChange={() => toggleSelected(claim.id)}
+                        type="checkbox"
+                      />
+                    </td>
+                    <td>
                       <span className="font-medium">{claim.employee_name}</span>
                       <span className="text-base-content/60 block text-xs">
                         {claim.employee_email}
                       </span>
                     </td>
                     <td>{claim.base_location_name ?? "—"}</td>
-                    <td>{claim.work_date}</td>
+                    <td>{formatDay(claim.work_date)}</td>
                     <td>
                       {claim.submitted_at
                         ? localizedDateTime(claim.submitted_at, language)
                         : "—"}
                     </td>
-                    <td>{claim.note_present ? copy.noteAvailable : "—"}</td>
+                    <td>
+                      {claim.note_present ? (
+                        <ClaimNote claimId={claim.id} copy={copy} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td>
                       <div className="space-y-3">
+                        <EvidenceViewer recordId={claim.id} />
                         {rejecting === claim.id ? (
-                          <div className="flex flex-wrap gap-2">
-                            <label>
-                              <span className="sr-only">
-                                {copy.rejectionReason}
-                              </span>
-                              <input
-                                autoFocus
-                                className="input input-sm"
-                                onChange={(event) =>
-                                  setReason(event.target.value)
-                                }
-                                required
-                                value={reason}
-                              />
-                            </label>
-                            <button
-                              className="btn btn-sm btn-error"
-                              disabled={
-                                !reason.trim() || busyClaim === claim.id
-                              }
-                              onClick={() => void decide(claim, "reject")}
-                              type="button"
-                            >
-                              {copy.confirmRejection}
-                            </button>
-                            <button
-                              className="btn btn-sm"
-                              disabled={busyClaim === claim.id}
-                              onClick={() => {
-                                setRejecting(null);
-                                setReason("");
-                              }}
-                              type="button"
-                            >
-                              {common.cancel}
-                            </button>
-                          </div>
+                          <RejectionForm
+                            busy={batchBusy || busyClaim === claim.id}
+                            common={common}
+                            copy={copy}
+                            onCancel={() => {
+                              setRejecting(null);
+                              setReason("");
+                            }}
+                            onConfirm={() => void decide(claim, "reject")}
+                            onReasonChange={setReason}
+                            reason={reason}
+                          />
                         ) : (
                           <div className="flex flex-wrap gap-2">
                             <button
                               className="btn btn-sm btn-primary"
-                              disabled={busyClaim === claim.id}
+                              disabled={batchBusy || busyClaim === claim.id}
                               onClick={() => void decide(claim, "approve")}
                               type="button"
                             >
@@ -543,7 +619,7 @@ export default function ApprovalsPage() {
                             </button>
                             <button
                               className="btn btn-sm"
-                              disabled={busyClaim === claim.id}
+                              disabled={batchBusy || busyClaim === claim.id}
                               onClick={() => setRejecting(claim.id)}
                               type="button"
                             >
@@ -562,6 +638,7 @@ export default function ApprovalsPage() {
                             </button>
                           </div>
                         )}
+                        <EndorsementSummary claimId={claim.id} />
                         {timelineClaim === claim.id ? (
                           <div
                             className="border-base-300 min-w-64 border-t pt-3"
@@ -577,7 +654,10 @@ export default function ApprovalsPage() {
                                 {timelineEvents.map((event) => (
                                   <li className="text-sm" key={event.id}>
                                     <p className="font-medium">
-                                      {auditActionLabel(event.event_type, copy)}
+                                      {auditActionLabel(
+                                        event.event_type,
+                                        messages.workInOffice,
+                                      )}
                                     </p>
                                     <p className="text-base-content/60">
                                       {localizedDateTime(
@@ -653,17 +733,23 @@ export default function ApprovalsPage() {
               </tbody>
             </table>
           </div>
-        ) : !loading && role === "manager" ? (
+        ) : !loading && !error && role === "manager" ? (
           <div className="alert alert-info alert-soft" role="status">
-            <span>{page > 1 ? copy.noPageResults : copy.noAssigned}</span>
+            <span>
+              {page > 1
+                ? copy.noPageResults
+                : filtered
+                  ? copy.noFilterResults
+                  : copy.noAssigned}
+            </span>
           </div>
         ) : null}
         {!loading && role === "manager" ? (
           <QueuePagination
             copy={copy}
-            hasNext={managerHasNext}
-            onNext={() => goToPage(page + 1)}
-            onPrevious={() => goToPage(page - 1)}
+            hasNext={hasNext}
+            onNext={() => showPage(page + 1)}
+            onPrevious={() => showPage(page - 1)}
             page={page}
           />
         ) : null}
@@ -673,6 +759,7 @@ export default function ApprovalsPage() {
               <article className="card bg-base-200 shadow-sm" key={claim.id}>
                 <div className="card-body gap-4">
                   <ClaimSummary claim={claim} copy={copy} language={language} />
+                  <EvidenceViewer recordId={claim.id} />
                   {assigning === claim.id ? (
                     <div className="flex flex-wrap items-end gap-3">
                       <label className="form-control min-w-56 flex-1">
@@ -742,7 +829,7 @@ export default function ApprovalsPage() {
                         : copy.assignManager}
                     </button>
                   ) : (
-                    <p className="text-warning text-sm" role="status">
+                    <p className="text-sm font-semibold" role="status">
                       {copy.noManagers}
                     </p>
                   )}
@@ -750,7 +837,7 @@ export default function ApprovalsPage() {
               </article>
             ))}
           </div>
-        ) : !loading && role === "hr_admin" ? (
+        ) : !loading && !error && role === "hr_admin" ? (
           <div className="alert alert-info alert-soft" role="status">
             <span>{page > 1 ? copy.noPageResults : copy.noAssignments}</span>
           </div>
@@ -758,13 +845,21 @@ export default function ApprovalsPage() {
         {!loading && role === "hr_admin" ? (
           <QueuePagination
             copy={copy}
-            hasNext={assignmentHasNext}
-            onNext={() => goToPage(page + 1)}
-            onPrevious={() => goToPage(page - 1)}
+            hasNext={hasNext}
+            onNext={() => showPage(page + 1)}
+            onPrevious={() => showPage(page - 1)}
             page={page}
           />
         ) : null}
       </section>
     </AppPage>
+  );
+}
+
+export default function ApprovalsPage() {
+  return (
+    <Suspense fallback={<div className="skeleton h-96 w-full" />}>
+      <ApprovalsContent />
+    </Suspense>
   );
 }

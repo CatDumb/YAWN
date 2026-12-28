@@ -1,8 +1,11 @@
 import { defineConfig } from "@playwright/test";
 import path from "node:path";
 
-const frontendUrl = "http://127.0.0.1:3100";
-const backendUrl = "http://127.0.0.1:8100";
+// Override ports to run worktrees side by side, or when Windows has reserved 8100.
+const frontendPort = process.env.E2E_FRONTEND_PORT ?? "3100";
+const frontendUrl = `http://127.0.0.1:${frontendPort}`;
+const backendPort = process.env.E2E_BACKEND_PORT ?? "8100";
+const backendUrl = `http://127.0.0.1:${backendPort}`;
 
 export default defineConfig({
   testDir: path.resolve(__dirname, "../tests/e2e"),
@@ -20,8 +23,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command:
-        "uv run --project ../backend python ../tests/e2e/bootstrap.py && uv run --project ../backend python ../backend/manage.py runserver 127.0.0.1:8100 --settings=config.settings.e2e --noreload",
+      command: `uv run --project ../backend python ../tests/e2e/bootstrap.py && uv run --project ../backend python ../backend/manage.py runserver 127.0.0.1:${backendPort} --settings=config.settings.e2e --noreload`,
       env: {
         ...process.env,
         DJANGO_SETTINGS_MODULE: "config.settings.e2e",
@@ -31,7 +33,7 @@ export default defineConfig({
       url: `${backendUrl}/ready/`,
     },
     {
-      command: "npm run dev -- --hostname 127.0.0.1 --port 3100",
+      command: `npm run dev -- --hostname 127.0.0.1 --port ${frontendPort}`,
       env: {
         ...process.env,
         NEXT_PUBLIC_API_URL: backendUrl,

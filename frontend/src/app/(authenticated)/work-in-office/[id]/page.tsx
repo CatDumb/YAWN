@@ -10,45 +10,18 @@ import {
   getWorkInOfficeTimeline,
   type WorkInOfficeRecordDetail,
 } from "@/features/work-in-office/api";
+import {
+  auditActionLabel,
+  auditStateLabel,
+} from "@/features/work-in-office/audit-labels";
 import { AppPage } from "@/features/app-shell/app-page";
+import { EndorsementPanel } from "@/features/endorsements/endorsement-panel";
 import { userFacingError } from "@/lib/errors";
+import { roleLabel } from "@/lib/labels";
 import { RecordForm } from "@/features/work-in-office/record-form";
 import { languageFromDocument, messagesFor } from "@/lib/i18n";
 
 type WorkInOfficeCopy = ReturnType<typeof messagesFor>["workInOffice"];
-
-function auditActionLabel(eventType: string, copy: WorkInOfficeCopy) {
-  const labels: Record<string, string> = {
-    "work_logs.record_draft_saved": copy.auditDraftSaved,
-    "work_logs.record_draft_deleted": copy.auditDraftDeleted,
-    "work_logs.record_submitted": copy.auditSubmitted,
-    "work_logs.record_self_approved": copy.auditSelfApproved,
-    "work_logs.record_not_in_office": copy.auditNotInOffice,
-    "work_logs.record_not_in_office_updated": copy.auditNotInOfficeUpdated,
-    "work_logs.record_rejected": copy.auditRejected,
-    "work_logs.record_resubmitted": copy.auditResubmitted,
-    "work_logs.record_rejection_corrected_not_in_office":
-      copy.auditRejectionCorrectedNotInOffice,
-    "work_logs.record_approved": copy.auditApproved,
-    "work_logs.record_pending_assignment_resolved":
-      copy.auditPendingAssignmentResolved,
-    "work_logs.record_pending_reassigned": copy.auditPendingReassigned,
-    "work_logs.record_expired_pending": copy.auditExpiredPending,
-    "work_logs.self_approval_undone": copy.auditSelfApprovalUndone,
-    "work_logs.approval_undone": copy.auditApprovalUndone,
-    "work_logs.rejection_correction_extended":
-      copy.auditCorrectionDeadlineExtended,
-    "work_logs.pending_owner_migrated": copy.auditPendingOwnerMigrated,
-    "work_logs.pending_assignment_migrated":
-      copy.auditPendingAssignmentMigrated,
-    "work_logs.self_approval_migration_reverted":
-      copy.auditSelfApprovalMigrationReverted,
-    "work_logs.self_approval_migrated": copy.auditSelfApprovalMigrated,
-    "work_logs.record_older_date_overridden": copy.auditOlderDateOverridden,
-    "work_logs.approval_reversed_by_admin": copy.auditApprovalReversedByAdmin,
-  };
-  return labels[eventType] ?? copy.auditUnknownAction;
-}
 
 function auditLocationLabel(
   location: string | number | null,
@@ -61,30 +34,6 @@ function auditLocationLabel(
 
 function auditText(value: string | number | null, copy: WorkInOfficeCopy) {
   return value === null || value === "" ? copy.auditEmptyValue : String(value);
-}
-
-function auditRoleLabel(role: string | number, copy: WorkInOfficeCopy) {
-  const labels: Record<string, string> = {
-    employee: copy.auditRoleEmployee,
-    manager: copy.auditRoleManager,
-    hr_admin: copy.auditRoleHrAdmin,
-    superuser: copy.auditRoleSuperuser,
-    system: copy.auditRoleSystem,
-  };
-  return labels[String(role)] ?? copy.auditRoleUnknown;
-}
-
-function auditStateLabel(state: string | number, copy: WorkInOfficeCopy) {
-  const labels: Record<string, string> = {
-    draft: copy.stateDraft,
-    pending: copy.statePending,
-    pending_assignment: copy.statePendingAssignment,
-    approved: copy.stateApproved,
-    rejected: copy.stateRejected,
-    not_required: copy.stateNotRequired,
-    expired_pending: copy.stateExpiredPending,
-  };
-  return labels[String(state)] ?? copy.auditStateUnknown;
 }
 
 export default function WorkInOfficeDetailPage({
@@ -160,7 +109,10 @@ export default function WorkInOfficeDetailPage({
         ) : null}
         {record ? (
           <>
-            <RecordForm record={record} />
+            <RecordForm
+              onReloaded={(latest) => setRecord({ ...record, ...latest })}
+              record={record}
+            />
             {record.review_state === "draft" ? (
               <div className="mt-4 text-right">
                 <button
@@ -171,6 +123,9 @@ export default function WorkInOfficeDetailPage({
                   {copy.deleteDraft}
                 </button>
               </div>
+            ) : null}
+            {record.location_choice === "in_office" ? (
+              <EndorsementPanel recordId={record.id} />
             ) : null}
             <section className="card bg-base-200 mt-6 shadow-sm">
               <div className="card-body">
@@ -195,10 +150,7 @@ export default function WorkInOfficeDetailPage({
                                 {copy.auditActorRole}:{" "}
                               </dt>
                               <dd className="inline">
-                                {auditRoleLabel(
-                                  event.metadata.actor_role,
-                                  copy,
-                                )}
+                                {roleLabel(event.metadata.actor_role)}
                               </dd>
                             </div>
                           ) : null}

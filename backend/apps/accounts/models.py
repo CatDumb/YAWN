@@ -185,13 +185,16 @@ class ManagerAssignment(models.Model):
     @transaction.atomic
     def save(self, *args, **kwargs):
         if self.employee_id:
-            CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+            self._lock_employee()
         self.full_clean()
         super().save(*args, **kwargs)
 
     def clean(self):
         super().clean()
-        if self.pk and self.employee_id:
+        if None in (self.manager_id, self.employee_id, self.effective_from):
+            return  # Field validation already reports the missing value.
+        original = None
+        if self.pk:
             original = ManagerAssignment.objects.filter(pk=self.pk).first()
             if original:
                 today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
@@ -220,7 +223,8 @@ class ManagerAssignment(models.Model):
             raise ValidationError("Manager and employee must be different memberships.")
         if self.manager.company_id != self.employee.company_id:
             raise ValidationError("Manager and employee must belong to the same company.")
-        if self.manager.role != CompanyMembership.Role.MANAGER:
+        manager_changed = original is None or original.manager_id != self.manager_id
+        if manager_changed and self.manager.role != CompanyMembership.Role.MANAGER:
             raise ValidationError("Manager membership must have manager role.")
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("End date cannot be before start date.")
@@ -233,11 +237,20 @@ class ManagerAssignment(models.Model):
         if self.is_active and overlaps.exists():
             raise ValidationError("Manager assignments cannot overlap.")
 
+    @property
+    def has_started(self):
+        today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
+        return self.effective_from <= today
+
+    def _lock_employee(self):
+        # Company first, as in lock_wio_period, so Django Admin and the HR page cannot deadlock.
+        Company.objects.select_for_update().get(pk=self.employee.company_id)
+        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
-        today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
-        if self.effective_from <= today:
+        self._lock_employee()
+        if self.has_started:
             raise ValidationError("Started manager assignments cannot be deleted.")
         return super().delete(*args, **kwargs)
 

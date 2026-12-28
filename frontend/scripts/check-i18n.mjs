@@ -38,7 +38,15 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const sourceDirectory = join(scriptDirectory, "..", "src");
 const phase3Roots = [
   "app/(authenticated)",
+  "app/global-error.tsx",
   "features/app-shell",
+  "features/approvals",
+  "features/auth",
+  "features/manager-assignments",
+  "features/planner",
+  "features/seating",
+  "features/endorsements",
+  "features/evidence",
   "features/work-in-office",
 ].map((part) => join(sourceDirectory, part));
 const literalAttributeAllowlist = new Set([
@@ -58,14 +66,12 @@ const userFacingAttributeNames = new Set([
 ]);
 const allowedCopy = new Set(["YAWN"]);
 
-function filesIn(directory) {
-  return readdirSync(directory).flatMap((entry) => {
-    const path = join(directory, entry);
-    if (statSync(path).isDirectory()) return filesIn(path);
-    if (!/\.(tsx|ts)$/.test(path)) return [];
-    if (/\.(test|spec)\./.test(path)) return [];
-    return [path];
-  });
+function filesIn(path) {
+  if (statSync(path).isDirectory())
+    return readdirSync(path).flatMap((entry) => filesIn(join(path, entry)));
+  if (!/\.(tsx|ts)$/.test(path)) return [];
+  if (/\.(test|spec)\./.test(path)) return [];
+  return [path];
 }
 
 function lineNumber(source, index) {

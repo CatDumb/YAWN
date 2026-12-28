@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import environ
@@ -39,6 +40,9 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.work_logs",
     "apps.audit",
+    "apps.seating",
+    "apps.endorsements",
+    "apps.evidence",
 ]
 
 MIDDLEWARE = [
@@ -99,6 +103,38 @@ STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
+# Evidence and floor plans. Never add a URL route here: views check access and stream files.
+WIO_R2_BUCKET = env("WIO_R2_BUCKET", default="")
+WIO_R2_ACCOUNT_ID = env("WIO_R2_ACCOUNT_ID", default="")
+WIO_R2_ACCESS_KEY_ID = env("WIO_R2_ACCESS_KEY_ID", default="")
+WIO_R2_SECRET_ACCESS_KEY = env("WIO_R2_SECRET_ACCESS_KEY", default="")
+if WIO_R2_BUCKET:
+    # Cloudflare R2 speaks the S3 protocol, so the S3 storage class is the right one.
+    STORAGES["private"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": WIO_R2_BUCKET,
+            # Override only for a bucket with a jurisdiction (such as eu) or the local R2 server.
+            "endpoint_url": env("WIO_R2_ENDPOINT_URL", default="")
+            or f"https://{WIO_R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+            "region_name": "auto",
+            "addressing_style": "path",
+            "signature_version": "s3v4",
+            "access_key": WIO_R2_ACCESS_KEY_ID,
+            "secret_key": WIO_R2_SECRET_ACCESS_KEY,
+            "default_acl": None,
+            "querystring_auth": True,
+            "file_overwrite": False,
+        },
+    }
+else:
+    STORAGES["private"] = {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {
+            "location": env("WIO_PRIVATE_MEDIA_ROOT", default=str(BASE_DIR / "private-media")),
+            "base_url": None,
+        },
+    }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
@@ -122,6 +158,7 @@ SPECTACULAR_SETTINGS = {
 
 CORS_ALLOWED_ORIGINS = env.list("DJANGO_CORS_ALLOWED_ORIGINS", default=[])
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ["X-Has-Next"]
 CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
 SESSION_COOKIE_SAMESITE = env("DJANGO_SESSION_COOKIE_SAMESITE", default="Lax")
 CSRF_COOKIE_SAMESITE = env("DJANGO_CSRF_COOKIE_SAMESITE", default="Lax")
@@ -186,12 +223,35 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": env("DJANGO_LOG_LEVEL", default="INFO")},
 }
 
+
+def without_file_keys(value):
+    """Mask private file names. S3 calls put them in breadcrumbs, spans and error messages."""
+    if isinstance(value, str):
+        return re.sub(r"[0-9a-f]{32}\.jpg", "[file]", value)
+    if isinstance(value, dict):
+        return {key: without_file_keys(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [without_file_keys(item) for item in value]
+    return value
+
+
+def drop_query_string(event, _hint):
+    """Query strings can carry the employee name a manager searched for."""
+    event.get("request", {}).pop("query_string", None)
+    return without_file_keys(event)
+
+
 SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         integrations=[DjangoIntegration()],
         send_default_pii=False,
+        # Bodies and frame variables can carry OTP codes and notes.
+        max_request_body_size="never",
+        include_local_variables=False,
+        before_send=drop_query_string,
+        before_send_transaction=drop_query_string,
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
         environment=env("SENTRY_ENVIRONMENT", default="development"),
         release=env("DEPLOYMENT_VERSION", default=None),

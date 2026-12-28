@@ -421,6 +421,14 @@ def test_otp_and_session_policy_defaults(settings):
     assert settings.SESSION_SAVE_EVERY_REQUEST is False
 
 
+R2_SETTINGS = (
+    "WIO_R2_BUCKET",
+    "WIO_R2_ACCOUNT_ID",
+    "WIO_R2_ACCESS_KEY_ID",
+    "WIO_R2_SECRET_ACCESS_KEY",
+)
+
+
 def _load_valid_production_settings(monkeypatch):
     required_settings = {
         "DJANGO_SECRET_KEY": "production-secret",
@@ -438,8 +446,12 @@ def _load_valid_production_settings(monkeypatch):
         monkeypatch.setenv(name, value)
 
     base = import_module("config.settings.base")
+    for name in R2_SETTINGS:
+        monkeypatch.setattr(base, name, "value")
     monkeypatch.setattr(base, "SECRET_KEY", required_settings["DJANGO_SECRET_KEY"])
     production = import_module("config.settings.production")
+    for name in R2_SETTINGS:
+        monkeypatch.setattr(production, name, "value")
     monkeypatch.setattr(production, "EMAIL_BACKEND", required_settings["DJANGO_EMAIL_BACKEND"])
     monkeypatch.setattr(production, "EMAIL_HOST", required_settings["DJANGO_EMAIL_HOST"])
     monkeypatch.setattr(production, "EMAIL_PORT", int(required_settings["DJANGO_EMAIL_PORT"]))
@@ -469,6 +481,16 @@ def test_production_requires_valid_smtp_and_https_app_url(monkeypatch):
             production._validate_production_email_and_app_url()
 
 
+@pytest.mark.parametrize("name", R2_SETTINGS)
+def test_production_requires_every_r2_setting(monkeypatch, name):
+    production = _load_valid_production_settings(monkeypatch)
+    production._validate_private_storage()
+    monkeypatch.setattr(production, name, "")
+
+    with pytest.raises(Exception, match=name):
+        production._validate_private_storage()
+
+
 @pytest.mark.parametrize("timeout", [0, 31])
 def test_production_rejects_out_of_range_smtp_timeout(monkeypatch, timeout):
     production = _load_valid_production_settings(monkeypatch)
@@ -495,6 +517,9 @@ def test_compose_schedules_daily_otp_and_session_cleanup():
     assert "python manage.py clearsessions" in compose
     assert "Cleanup failed; retrying in 24 hours." in compose
     assert "sleep 86400" in compose
+    assert "python manage.py run_fiscal_jobs" in compose
+    cleanup_loop = compose.split("while true; do", 1)[1].split("sleep 86400", 1)[0]
+    assert "&&" not in cleanup_loop  # A failing command must not skip the next ones.
 
 
 def test_compose_bootstraps_configured_signup_company():

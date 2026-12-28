@@ -21,6 +21,17 @@ def freeze_business_date(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_private_storage(settings, tmp_path):
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "private": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+            "OPTIONS": {"location": str(tmp_path / "private-media"), "base_url": None},
+        },
+    }
+
+
+@pytest.fixture(autouse=True)
 def use_plain_staticfiles_storage(settings):
     settings.MIDDLEWARE = [
         middleware

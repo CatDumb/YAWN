@@ -3,13 +3,18 @@
 import { useEffect, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
+import { TransitionBaselineCard } from "@/features/work-in-office/transition-baseline-card";
 import { apiFetch } from "@/lib/api";
-import { messagesFor } from "@/lib/i18n";
+import { formatMessage, messagesFor } from "@/lib/i18n";
+import { formatDay, periodStateLabel } from "@/lib/labels";
+import {
+  applyPreference,
+  displayedPreference,
+  useLanguage,
+  type DisplayPreference,
+} from "@/lib/preferences";
 
-type Preference = {
-  theme: "system" | "light" | "dark";
-  language: "en" | "vi";
-  reduced_motion: boolean;
+type Preference = DisplayPreference & {
   planner_location: "" | "office" | "home";
   planner_commitment: "" | "firm" | "flexible";
   week_start: 0 | 1;
@@ -27,10 +32,7 @@ type Context = {
   } | null;
 };
 
-const initial: Preference = {
-  theme: "system",
-  language: "en",
-  reduced_motion: false,
+const initial: Omit<Preference, keyof DisplayPreference> = {
   planner_location: "",
   planner_commitment: "",
   week_start: 1,
@@ -38,26 +40,16 @@ const initial: Preference = {
   version: 1,
 };
 
-function applyPreference(preference: Preference) {
-  localStorage.setItem("yawn.preferences", JSON.stringify(preference));
-  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.dataset.theme =
-    preference.theme === "dark" || (preference.theme === "system" && dark)
-      ? "yawn-dark"
-      : "yawn-light";
-  document.documentElement.lang = preference.language;
-  document.documentElement.dataset.reducedMotion = preference.reduced_motion
-    ? "reduce"
-    : "";
-  window.dispatchEvent(new Event("yawn:preferences"));
-}
-
 export default function SettingsPage() {
-  const [preference, setPreference] = useState(initial);
+  const [preference, setPreference] = useState<Preference>(() => ({
+    ...initial,
+    ...displayedPreference(),
+  }));
   const [context, setContext] = useState<Context | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const copy = messagesFor(preference.language).settings;
+  const messages = messagesFor(useLanguage());
+  const copy = messages.settings;
 
   useEffect(() => {
     void Promise.all([
@@ -66,21 +58,16 @@ export default function SettingsPage() {
     ]).then(async ([preferenceResponse, contextResponse]) => {
       if (preferenceResponse.ok) {
         const saved = (await preferenceResponse.json()) as Preference;
-        setPreference(saved);
-        applyPreference(saved);
+        // An untouched account row holds defaults, not a choice, so keep what is on screen.
+        if (saved.version > 1) {
+          setPreference(saved);
+          applyPreference(saved);
+        } else setPreference({ ...saved, ...displayedPreference() });
       }
       if (contextResponse.ok)
         setContext((await contextResponse.json()) as Context);
     });
   }, []);
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      if (preference.theme === "system") applyPreference(preference);
-    };
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, [preference]);
 
   async function save() {
     setSaving(true);
@@ -93,15 +80,19 @@ export default function SettingsPage() {
       const saved = (await response.json()) as Preference;
       setPreference(saved);
       applyPreference(saved);
-      setMessage(copy.settingsSaved);
+      setMessage(messagesFor(saved.language).settings.settingsSaved);
     } else setMessage(copy.settingsSaveFailed);
     setSaving(false);
   }
 
   async function logOut() {
     const response = await apiFetch("/api/v1/auth/logout/", { method: "POST" });
-    if (response.ok) window.location.assign("/");
-    else setMessage(copy.logoutFailed);
+    // Full page load on purpose: it drops all in-memory data of the signed-out user.
+    if (response.ok) {
+      window.dispatchEvent(new Event("yawn:signed-out"));
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/");
+    } else setMessage(copy.logoutFailed);
   }
 
   return (
@@ -237,6 +228,7 @@ export default function SettingsPage() {
             ) : null}
           </div>
         </section>
+        <TransitionBaselineCard />
         <section className="card bg-base-200 shadow-sm">
           <div className="card-body">
             <h2 className="card-title">{copy.companyContext}</h2>
@@ -254,7 +246,12 @@ export default function SettingsPage() {
                   </dt>
                   <dd>
                     {context.fiscal_period
-                      ? `${context.fiscal_period.name} / ${context.fiscal_period.state} / ${context.fiscal_period.start_date} to ${context.fiscal_period.end_date}`
+                      ? formatMessage(copy.periodSummary, {
+                          name: context.fiscal_period.name,
+                          state: periodStateLabel(context.fiscal_period.state),
+                          start: formatDay(context.fiscal_period.start_date),
+                          end: formatDay(context.fiscal_period.end_date),
+                        })
                       : copy.noPeriod}
                   </dd>
                 </div>
@@ -276,7 +273,7 @@ export default function SettingsPage() {
                 onClick={() => void logOut()}
                 type="button"
               >
-                {messagesFor(preference.language).shell.logOut}
+                {messages.shell.logOut}
               </button>
             </div>
           </div>

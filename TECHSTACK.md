@@ -26,13 +26,13 @@ Frontend UI rules:
 - drf-spectacular OpenAPI 3 schema, Swagger UI, and ReDoc
 - uv dependency management with committed lockfile
 
-Django REST Framework exposes REST APIs for users, work logs, approvals, endorsements, and reports. Evidence, floor-plan, and seat APIs will be added with their first implementation.
+Django REST Framework exposes REST APIs for users, work logs, approvals, endorsements, and reports. Evidence, floor-plan, and seat APIs live in `apps/evidence` and `apps/seating`.
 
 ## Data and infrastructure
 
 - PostgreSQL
 - Django email OTP authentication flow
-- S3-compatible private object storage for evidence images
+- Private Cloudflare R2 bucket for evidence images and floor plans, through its S3-compatible API
 - Vercel for frontend deployment
 - Render or equivalent managed container hosting for Django backend
 - Docker and Docker Compose
@@ -88,7 +88,7 @@ Django production deployment must use a production WSGI/ASGI server and pass the
 - Default all DRF endpoints to authenticated users with active company membership; opt out only explicit public endpoints.
 - Hash OTP codes at rest; enforce expiry, single use, resend cooldown, attempt limits, and per-email/IP request limits.
 - Use credentialed session cookies, CSRF protection, explicit CORS origins, and same-site custom frontend/API domains.
-- Private evidence bucket; use short-lived signed URLs.
+- Private evidence bucket. Images are served by an access-checked, audited API view, never by a shared URL.
 - Validate file type, file size, and image dimensions.
 - Never expose service-role credentials to browser.
 - Audit role changes, approvals, rejections, endorsements, edits, and evidence access.
@@ -183,7 +183,7 @@ Future scope: `/api/v1/floor-plans` and `/api/v1/seats`.
 
 ## Core backend entities
 
-`User`, `Role`, `ManagerAssignment`, `Project`, `ProjectStatusRule`, `WorkLog`, `Endorsement`, `AuditEvent`. Evidence, floor-plan, and seat entities will be introduced with their first implementation.
+`User`, `Role`, `ManagerAssignment`, `Project`, `ProjectStatusRule`, `WorkLog`, `Endorsement`, `AuditEvent`. `EvidenceImage`, `EvidenceHold`, `Floor`, `Seat`, `SeatBooking`.
 
 ## Initial backend decisions
 

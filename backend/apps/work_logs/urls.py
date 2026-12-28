@@ -6,6 +6,13 @@ from apps.work_logs.dashboard_views import (
     DashboardRatioView,
     DashboardTodayView,
 )
+from apps.work_logs.manager_views import (
+    ApprovalBatchView,
+    DecisionHistoryView,
+    ManagerAssignmentDetailView,
+    ManagerAssignmentEndView,
+    ManagerAssignmentsView,
+)
 from apps.work_logs.planner_views import (
     PlannerIntentionDetailView,
     PlannerIntentionsView,
@@ -54,6 +61,19 @@ urlpatterns = [
         name="pending-assignment-queue",
     ),
     path("approvals/assignees/", ApprovalAssigneeView.as_view(), name="approval-assignees"),
+    path("approvals/batch-approve/", ApprovalBatchView.as_view(), name="approval-batch"),
+    path("approvals/history/", DecisionHistoryView.as_view(), name="approval-history"),
+    path("manager-assignments/", ManagerAssignmentsView.as_view(), name="manager-assignments"),
+    path(
+        "manager-assignments/<int:pk>/",
+        ManagerAssignmentDetailView.as_view(),
+        name="manager-assignment-detail",
+    ),
+    path(
+        "manager-assignments/<int:pk>/end/",
+        ManagerAssignmentEndView.as_view(),
+        name="manager-assignment-end",
+    ),
     path("approvals/count/", ApprovalCountView.as_view(), name="approval-count"),
     path("approvals/<int:pk>/", ApprovalDetailView.as_view(), name="approval-detail"),
     path(

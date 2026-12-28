@@ -43,6 +43,9 @@ async function fillAccessRequest() {
 describe("Home", () => {
   beforeEach(() => {
     apiFetch.mockReset();
+    localStorage.clear();
+    document.documentElement.lang = "en";
+    delete document.documentElement.dataset.theme;
   });
 
   afterEach(() => {
@@ -180,6 +183,101 @@ describe("Home", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Request access" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("switches language and theme before sign-in and remembers both", async () => {
+    renderAnonymousHome();
+    fireEvent.change(screen.getByLabelText("Theme"), {
+      target: { value: "dark" },
+    });
+    fireEvent.change(screen.getByLabelText("Language"), {
+      target: { value: "vi" },
+    });
+
+    expect(document.documentElement.dataset.theme).toBe("yawn-dark");
+    expect(document.documentElement.lang).toBe("vi");
+    expect(JSON.parse(localStorage.getItem("yawn.preferences")!)).toEqual({
+      theme: "dark",
+      language: "vi",
+      reduced_motion: false,
+      chosen: true,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Đã được duyệt? Đăng nhập" }),
+    );
+    apiFetch.mockResolvedValueOnce(
+      jsonResponse({ challenge_id: "challenge" }, 202),
+    );
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "ada@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi mã" }));
+    apiFetch.mockResolvedValueOnce(
+      jsonResponse({ detail: "Invalid or expired code." }, 400),
+    );
+    fireEvent.change(await screen.findByLabelText("Mã sáu chữ số"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Xác minh mã" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Mã không hợp lệ hoặc đã hết hạn.",
+    );
+    fireEvent.change(screen.getByLabelText("Giao diện"), {
+      target: { value: "system" },
+    });
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("retranslates messages that are already on screen", async () => {
+    renderAnonymousHome();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Already approved? Sign in" }),
+    );
+    apiFetch.mockResolvedValueOnce(
+      jsonResponse({ challenge_id: "challenge" }, 202),
+    );
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "ada@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByText(/^If your account is eligible/);
+    const speak = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    speak("Language", "vi");
+    expect(screen.queryByText(/^If your account is eligible/)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Nếu tài khoản/);
+    speak("Ngôn ngữ", "en");
+
+    apiFetch.mockResolvedValueOnce(
+      jsonResponse({ detail: "Invalid or expired code." }, 400),
+    );
+    fireEvent.change(screen.getByLabelText("Six-digit code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify code" }));
+    await screen.findByText("Invalid or expired code.");
+    speak("Language", "vi");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Mã không hợp lệ hoặc đã hết hạn.",
+    );
+  });
+
+  it("drops an account's preference left by an unseen expiry", () => {
+    localStorage.setItem(
+      "yawn.preferences",
+      '{"theme":"dark","language":"vi","reduced_motion":true}',
+    );
+    document.documentElement.dataset.theme = "yawn-dark";
+    document.documentElement.lang = "vi";
+    renderAnonymousHome();
+
+    expect(localStorage.getItem("yawn.preferences")).toBeNull();
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Workplace access",
+    );
   });
 
   it("clears OTP notice when switching to access request", async () => {

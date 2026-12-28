@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import {
+  getWorkInOffice,
   getWorkInOfficeMetadata,
+  listWorkInOffice,
   saveWorkInOffice,
   undoSelfApproval,
   WIO_EDITABLE_FIELDS,
@@ -17,56 +19,55 @@ import {
   messagesFor,
 } from "../../lib/i18n";
 import { ApiError, userFacingError } from "../../lib/errors";
+import { HeldSeat } from "../seating/held-seat";
+import { tagAfterSave, type Colleague } from "../endorsements/api";
+import { ColleagueField } from "../endorsements/colleague-field";
+import { EvidenceEditor } from "../evidence/evidence-editor";
 
-type Props = { record?: WorkInOfficeRecord; initialDate?: string };
+type Props = {
+  record?: WorkInOfficeRecord;
+  initialDate?: string;
+  onReloaded?: (record: WorkInOfficeRecord) => void;
+};
 type DraftChoice = "in_office" | "not_in_office" | "";
 
-function takeConflictDraft(record?: WorkInOfficeRecord): {
-  choice?: DraftChoice;
-  note?: string;
-} {
-  if (typeof window === "undefined" || !record) return {};
-  const key = `wio-conflict-draft:${record.id}`;
-  const savedDraft = window.sessionStorage.getItem(key);
-  if (!savedDraft) return {};
-  try {
-    const parsed = JSON.parse(savedDraft) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const candidate = parsed as { choice?: unknown; note?: unknown };
-    return {
-      choice:
-        candidate.choice === "" ||
-        candidate.choice === "in_office" ||
-        candidate.choice === "not_in_office"
-          ? candidate.choice
-          : undefined,
-      note: typeof candidate.note === "string" ? candidate.note : undefined,
-    };
-  } catch {
-    return {};
-  } finally {
-    window.sessionStorage.removeItem(key);
-  }
-}
+const lockedStates = new Set([
+  "pending",
+  "pending_assignment",
+  "approved",
+  "expired_pending",
+]);
 
-export function RecordForm({ record, initialDate }: Props) {
+export function RecordForm({
+  record: initialRecord,
+  initialDate,
+  onReloaded,
+}: Props) {
   const language = languageFromDocument();
   const copy = messagesFor(language).workInOffice;
   const router = useRouter();
+  // Conflict input stays in memory only: browser storage would outlive the session.
+  const [reloaded, setReloaded] = useState<WorkInOfficeRecord | null>(null);
+  const [unapplied, setUnapplied] = useState<{
+    choice: DraftChoice;
+    note: string;
+  } | null>(null);
+  const record = reloaded ?? initialRecord;
   const [workDate, setWorkDate] = useState(
     record?.work_date ?? initialDate ?? "",
   );
   const [timezone, setTimezone] = useState<string | null>(null);
-  const hasAppliedServerDate = useRef(Boolean(record || initialDate));
-  const [conflictDraft] = useState(() => takeConflictDraft(record));
+  const [dateReady, setDateReady] = useState(Boolean(record || initialDate));
   const [choice, setChoice] = useState<DraftChoice>(
-    conflictDraft.choice ?? record?.location_choice ?? "",
+    record?.location_choice ?? "",
   );
-  const [note, setNote] = useState(conflictDraft.note ?? record?.note ?? "");
+  const [note, setNote] = useState(record?.note ?? "");
+  const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUndoing, setIsUndoing] = useState(false);
+  const [isPhotoPending, setIsPhotoPending] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const workDateRef = useRef<HTMLInputElement>(null);
   const locationRef = useRef<HTMLSelectElement>(null);
@@ -74,19 +75,20 @@ export function RecordForm({ record, initialDate }: Props) {
   const [fieldErrors, setFieldErrors] = useState<WorkInOfficeEditableField[]>(
     [],
   );
-  const shouldApplyServerDate = !record;
+  const needsServerDate = !record && !initialDate;
 
   useEffect(() => {
     void getWorkInOfficeMetadata(copy.companyDateFailed)
       .then((metadata) => {
         setTimezone(metadata.timezone);
-        if (shouldApplyServerDate && !hasAppliedServerDate.current) {
-          setWorkDate(metadata.company_date);
-          hasAppliedServerDate.current = true;
-        }
+        if (needsServerDate) setWorkDate(metadata.company_date);
+        setDateReady(true);
       })
-      .catch(() => setError(copy.companyDateFailed));
-  }, [copy.companyDateFailed, shouldApplyServerDate]);
+      .catch(() => {
+        setError(copy.companyDateFailed);
+        setDateReady(true);
+      });
+  }, [copy.companyDateFailed, needsServerDate]);
 
   useEffect(() => {
     if (!error) return;
@@ -99,10 +101,14 @@ export function RecordForm({ record, initialDate }: Props) {
     else errorRef.current?.focus();
   }, [error, fieldErrors]);
 
-  async function save(mode: "draft" | "submit") {
+  async function save(mode: "draft" | "evidence" | "submit") {
     setError(null);
     setFieldErrors([]);
     setIsConflict(false);
+    if (isPhotoPending) {
+      setError(messagesFor(language).evidence.photoNotAttached);
+      return;
+    }
     setIsSaving(true);
     try {
       const saved = await saveWorkInOffice(
@@ -110,16 +116,18 @@ export function RecordForm({ record, initialDate }: Props) {
           work_date: workDate,
           location_choice: choice || null,
           note,
-          save_as_draft: mode === "draft",
+          save_as_draft: mode !== "submit",
           version: record?.version,
         },
         record ? String(record.id) : undefined,
         copy.saveRecordFailed,
       );
+      const taggingFailed = await tagAfterSave(saved, colleagues);
       router.replace(
-        saved.approval_method === "self_approved"
-          ? `/work-in-office/${saved.id}`
-          : `/work-in-office?saved=${saved.id}`,
+        taggingFailed ??
+          (saved.approval_method === "self_approved" || mode === "evidence"
+            ? `/work-in-office/${saved.id}`
+            : `/work-in-office?saved=${saved.id}`),
       );
     } catch (reason) {
       const conflict = reason instanceof ApiError && reason.status === 409;
@@ -133,12 +141,6 @@ export function RecordForm({ record, initialDate }: Props) {
             )
           : [];
       setIsConflict(conflict);
-      if (conflict && record) {
-        window.sessionStorage.setItem(
-          `wio-conflict-draft:${record.id}`,
-          JSON.stringify({ choice, note }),
-        );
-      }
       setFieldErrors(invalidFields);
       setError(
         invalidFields.length
@@ -147,6 +149,33 @@ export function RecordForm({ record, initialDate }: Props) {
       );
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function reloadLatest() {
+    try {
+      const [latest] = record
+        ? [await getWorkInOffice(String(record.id), copy.loadRecordFailed)]
+        : await listWorkInOffice(
+            `?work_date=${workDate}`,
+            copy.loadRecordFailed,
+          );
+      setIsConflict(false);
+      if (!latest) {
+        setError(copy.duplicateGone);
+        return;
+      }
+      setError(null);
+      setReloaded(latest);
+      onReloaded?.(latest);
+      setWorkDate(latest.work_date);
+      if (lockedStates.has(latest.review_state)) {
+        setUnapplied({ choice, note });
+        setChoice(latest.location_choice ?? "");
+        setNote(latest.note);
+      }
+    } catch (reason) {
+      setError(userFacingError(reason, copy.loadRecordFailed));
     }
   }
 
@@ -172,12 +201,7 @@ export function RecordForm({ record, initialDate }: Props) {
     }
   }
 
-  const locked = new Set([
-    "pending",
-    "pending_assignment",
-    "approved",
-    "expired_pending",
-  ]).has(record?.review_state ?? "");
+  const locked = lockedStates.has(record?.review_state ?? "");
   const canSaveDraft = !record || record.review_state === "draft";
   const correctionDeadline =
     record?.correction_deadline && timezone
@@ -213,7 +237,7 @@ export function RecordForm({ record, initialDate }: Props) {
             {isConflict ? (
               <button
                 className="btn btn-sm"
-                onClick={() => window.location.reload()}
+                onClick={() => void reloadLatest()}
                 type="button"
               >
                 {copy.reloadLatest}
@@ -224,6 +248,43 @@ export function RecordForm({ record, initialDate }: Props) {
         {timezone ? (
           <div className="alert alert-info alert-soft" role="status">
             <span>{formatMessage(copy.deadlineTimezone, { timezone })}</span>
+          </div>
+        ) : null}
+        {reloaded && !locked ? (
+          <div className="alert alert-info alert-soft" role="status">
+            <div>
+              <p>{copy.conflictKept}</p>
+              {reloaded.note && reloaded.note !== note ? (
+                <p className="wrap-anywhere whitespace-pre-wrap">
+                  {formatMessage(copy.savedNote, { note: reloaded.note })}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {unapplied ? (
+          <div className="alert alert-warning" role="alert">
+            <div className="w-full space-y-2">
+              <p>{copy.conflictLocked}</p>
+              <label className="block">
+                <span className="font-semibold">{copy.unappliedInput}</span>
+                <textarea
+                  className="textarea text-base-content mt-1 w-full"
+                  readOnly
+                  rows={4}
+                  value={[
+                    unapplied.choice === "in_office"
+                      ? copy.inOffice
+                      : unapplied.choice === "not_in_office"
+                        ? copy.notInOffice
+                        : "",
+                    unapplied.note,
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
+                />
+              </label>
+            </div>
           </div>
         ) : null}
         {locked ? (
@@ -270,9 +331,7 @@ export function RecordForm({ record, initialDate }: Props) {
             }
             aria-invalid={fieldErrors.includes("work_date") ? true : undefined}
             className="input w-full"
-            disabled={
-              locked || record?.review_state === "rejected" || !workDate
-            }
+            disabled={Boolean(record) || !dateReady}
             onChange={(event) => setWorkDate(event.target.value)}
             required
             ref={workDateRef}
@@ -285,6 +344,7 @@ export function RecordForm({ record, initialDate }: Props) {
             </p>
           ) : null}
         </label>
+        {workDate ? <HeldSeat date={workDate} /> : null}
         <label className="fieldset">
           <span className="fieldset-legend">{copy.workLocation}</span>
           <select
@@ -345,11 +405,23 @@ export function RecordForm({ record, initialDate }: Props) {
             ) : null}
           </label>
         ) : null}
+        {!record && choice === "in_office" ? (
+          <ColleagueField onChange={setColleagues} value={colleagues} />
+        ) : null}
+        {choice === "in_office" ? (
+          <EvidenceEditor
+            onBusyChange={setIsSaving}
+            onPhotoPendingChange={setIsPhotoPending}
+            onSaveDraft={() => void save("evidence")}
+            recordId={record?.id}
+            saving={isSaving || !dateReady}
+          />
+        ) : null}
         <div className="card-actions justify-between">
           {canSaveDraft ? (
             <button
               className="btn btn-ghost"
-              disabled={isSaving || locked}
+              disabled={isSaving || locked || !dateReady}
               onClick={() => void save("draft")}
               type="button"
             >
@@ -360,7 +432,7 @@ export function RecordForm({ record, initialDate }: Props) {
           )}
           <button
             className="btn btn-primary"
-            disabled={isSaving || locked || !choice}
+            disabled={isSaving || locked || !choice || !dateReady}
             type="submit"
           >
             {isSaving ? (

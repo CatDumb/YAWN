@@ -4,11 +4,26 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppPage } from "@/features/app-shell/app-page";
-import { TransitionBaselineCard } from "@/features/work-in-office/transition-baseline-card";
+import { coverageSentence, type Projection } from "@/features/planner/coverage";
 import { AuditStreamComparison } from "@/features/work-in-office/audit-stream-comparison";
+import {
+  dateReason,
+  formatDate,
+  type HeatmapDay,
+  heatmapState,
+  heatmapVisual,
+  intentionLabel,
+  leadingDays,
+  legendStates,
+  reviewStateLabel,
+  shiftMonth,
+  stateLabel,
+} from "@/features/work-in-office/heatmap";
 import { apiFetch } from "@/lib/api";
 import { apiErrorFromResponse, userFacingError } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
+import { apiMessage, periodStateLabel } from "@/lib/labels";
+import { useLatestRequest } from "@/lib/use-latest-request";
 
 type DashboardCopy = ReturnType<typeof messagesFor>["dashboard"];
 
@@ -32,23 +47,12 @@ type Ratio = {
   balance: string;
   self_submitted_ratio_display: string;
   self_submitted_balance: string;
-  self_approval_applies: boolean;
   remaining_eligible_days: number | null;
   pending_count: number;
   pending_assignment_count: number;
   period_state: string;
   reconciliation_cutoff: string | null;
   revision: number | null;
-};
-type Projection = {
-  period_name: string;
-  expected_fraction_sum: string;
-  minimum_planned_fraction: string;
-  maximum_planned_fraction: string;
-  gap_after_maximum: string;
-  firm_office_days: number;
-  flexible_office_days: number;
-  unplanned_eligible_days: number;
 };
 type Activity = {
   records: Array<{ id: number; date: string; state: string }>;
@@ -59,262 +63,20 @@ type Activity = {
     commitment: string;
   }>;
 };
-type HeatmapDay = {
-  date: string;
-  record_id: number | null;
-  review_state: string | null;
-  intention: string | null;
-  commitment: "firm" | "flexible" | null;
-  ineligible_reason: string | null;
-  unavailable_reason: string | null;
-  action: "open" | "create" | null;
-};
 
-type HeatmapStateKey =
-  | "approved"
-  | "pending"
-  | "pending_assignment"
-  | "rejected"
-  | "not_required"
-  | "draft"
-  | "expired_pending"
-  | "ineligible"
-  | "office_intention"
-  | "home_intention"
-  | "empty";
-
-type HeatmapState = {
-  key: HeatmapStateKey;
-  commitment?: "firm" | "flexible";
-};
-
-type HeatmapVisual = {
-  className: string;
-  label: string;
-  symbol: string;
-};
-
-function joinClassNames(...classes: string[]) {
-  return classes.join(" ");
-}
-
-function formatDate(value: string) {
-  const locale =
-    typeof document === "undefined" ? "en" : document.documentElement.lang;
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(
-    new Date(`${value}T00:00:00`),
-  );
-}
-
-function reviewStateLabel(value: string | null, copy: DashboardCopy) {
-  if (value === "approved") return copy.stateApproved;
-  if (value === "pending") return copy.statePending;
-  if (value === "pending_assignment") return copy.statePendingAssignment;
-  if (value === "rejected") return copy.stateRejected;
-  if (value === "expired_pending") return copy.stateExpiredPending;
-  if (value === "not_required") return copy.stateNotRequired;
-  if (value === "draft") return copy.stateDraft;
-  return value?.replaceAll("_", " ") ?? "";
-}
-
-function locationLabel(value: string, copy: DashboardCopy) {
-  if (value === "office") return copy.locationOffice;
-  if (value === "home") return copy.locationHome;
-  return value;
-}
-
-function commitmentLabel(value: string, copy: DashboardCopy) {
-  if (value === "firm") return copy.commitmentFirm;
-  if (value === "flexible") return copy.commitmentFlexible;
-  return value;
-}
-
-function heatmapState(day: HeatmapDay): HeatmapState {
-  if (day.ineligible_reason) return { key: "ineligible" };
-  if (day.review_state === "approved") return { key: "approved" };
-  if (day.review_state === "pending") return { key: "pending" };
-  if (day.review_state === "pending_assignment")
-    return { key: "pending_assignment" };
-  if (day.review_state === "rejected") return { key: "rejected" };
-  if (day.review_state === "expired_pending") return { key: "expired_pending" };
-  if (day.review_state === "not_required") return { key: "not_required" };
-  if (day.review_state === "draft") return { key: "draft" };
-  if (day.intention === "office")
+function heatmapAction(day: HeatmapDay, copy: DashboardCopy) {
+  if (day.action === "open" && day.record_id)
+    return { href: `/work-in-office/${day.record_id}`, label: copy.openWio };
+  if (day.action === "create")
     return {
-      key: "office_intention",
-      commitment: day.commitment ?? "flexible",
+      href: `/work-in-office/new?date=${day.date}`,
+      label: copy.recordWio,
     };
-  if (day.intention === "home")
-    return { key: "home_intention", commitment: day.commitment ?? "flexible" };
-  return { key: "empty" };
-}
-
-function heatmapVisual(
-  state: HeatmapState,
-  copy: DashboardCopy,
-): HeatmapVisual {
-  if (state.key === "approved")
-    return {
-      className: joinClassNames(
-        "border-success",
-        "bg-success",
-        "text-success-content",
-      ),
-      label: copy.stateApproved,
-      symbol: "✓",
-    };
-  if (state.key === "pending")
-    return {
-      className: joinClassNames("border-info", "bg-info", "text-info-content"),
-      label: copy.statePending,
-      symbol: "◷",
-    };
-  if (state.key === "pending_assignment")
-    return {
-      className: joinClassNames("border-info", "bg-info", "text-info-content"),
-      label: copy.statePendingAssignment,
-      symbol: "M",
-    };
-  if (state.key === "rejected")
-    return {
-      className: joinClassNames(
-        "border-[var(--color-heatmap-rejected)]",
-        "bg-[var(--color-heatmap-rejected)]",
-        "text-[var(--color-heatmap-rejected-content)]",
-      ),
-      label: copy.stateRejected,
-      symbol: "×",
-    };
-  if (state.key === "not_required")
-    return {
-      className: joinClassNames(
-        "border-base-300",
-        "bg-base-300",
-        "text-base-content",
-      ),
-      label: copy.stateNotRequired,
-      symbol: "×",
-    };
-  if (state.key === "draft")
-    return {
-      className: joinClassNames(
-        "border-base-300",
-        "bg-base-100",
-        "text-base-content",
-      ),
-      label: copy.stateDraft,
-      symbol: "•",
-    };
-  if (state.key === "expired_pending")
-    return {
-      className: joinClassNames(
-        "border-base-300",
-        "bg-base-300",
-        "text-base-content",
-      ),
-      label: copy.stateExpiredPending,
-      symbol: "⌛",
-    };
-  if (state.key === "ineligible")
-    return {
-      className: joinClassNames(
-        "border-base-300",
-        "bg-base-200",
-        "text-base-content/60",
-        "opacity-70",
-      ),
-      label: copy.stateIneligible,
-      symbol: "X",
-    };
-  if (state.key === "office_intention")
-    return {
-      className:
-        state.commitment === "firm"
-          ? joinClassNames(
-              "border-warning",
-              "bg-warning",
-              "text-warning-content",
-            )
-          : joinClassNames(
-              "border-warning",
-              "bg-warning/30",
-              "text-base-content",
-            ),
-      label: formatMessage(copy.planIntention, {
-        commitment: commitmentLabel(state.commitment ?? "flexible", copy),
-        location: copy.locationOffice,
-      }),
-      symbol: "✓",
-    };
-  if (state.key === "home_intention")
-    return {
-      className:
-        state.commitment === "firm"
-          ? joinClassNames(
-              "border-warning",
-              "bg-warning",
-              "text-warning-content",
-            )
-          : joinClassNames(
-              "border-warning",
-              "bg-warning/30",
-              "text-base-content",
-            ),
-      label: formatMessage(copy.planIntention, {
-        commitment: commitmentLabel(state.commitment ?? "flexible", copy),
-        location: copy.locationHome,
-      }),
-      symbol: "×",
-    };
-  return {
-    className: joinClassNames(
-      "border-base-300",
-      "bg-base-100",
-      "text-base-content/70",
-    ),
-    label: copy.stateEmpty,
-    symbol: "○",
-  };
-}
-
-function stateLabel(day: HeatmapDay, copy: DashboardCopy) {
-  if (day.ineligible_reason)
-    return formatMessage(copy.ineligibleReason, {
-      reason: day.ineligible_reason,
-    });
-  if (day.review_state) return reviewStateLabel(day.review_state, copy);
-  if (day.intention) return heatmapVisual(heatmapState(day), copy).label;
-  if (day.unavailable_reason) return day.unavailable_reason;
-  return copy.stateEmpty;
-}
-
-function legendStates(): HeatmapState[] {
-  return [
-    { key: "approved" },
-    { key: "pending" },
-    { key: "pending_assignment" },
-    { key: "rejected" },
-    { key: "not_required" },
-    { key: "draft" },
-    { key: "expired_pending" },
-    { key: "ineligible" },
-    { key: "office_intention", commitment: "firm" },
-    { key: "office_intention", commitment: "flexible" },
-    { key: "home_intention", commitment: "firm" },
-    { key: "home_intention", commitment: "flexible" },
-    { key: "empty" },
-  ];
-}
-
-function shiftMonth(value: string, increment: number) {
-  const base = value ? new Date(`${value}-01T00:00:00`) : new Date();
-  base.setMonth(base.getMonth() + increment);
-  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function mondayOffset(value: string) {
-  const firstDate = new Date(`${value}-01T00:00:00`);
-  return (firstDate.getDay() + 6) % 7;
+  if (day.action === "plan")
+    return { href: `/planner?date=${day.date}`, label: copy.planThisDay };
+  if (day.action === "edit_plan")
+    return { href: `/planner?date=${day.date}`, label: copy.editPlan };
+  return null;
 }
 
 function Module({
@@ -376,9 +138,11 @@ export default function DashboardPage() {
   const [heatmap, setHeatmap] = useState<HeatmapDay[] | null>(null);
   const [heatmapError, setHeatmapError] = useState<string | null>(null);
   const [heatmapLoading, setHeatmapLoading] = useState(true);
+  const [explainedDate, setExplainedDate] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState("");
   const [companyDateError, setCompanyDateError] = useState<string | null>(null);
   const [companyDateLoading, setCompanyDateLoading] = useState(true);
+  const begin = useLatestRequest();
   const request = useCallback(
     async <T,>(
       path: string,
@@ -389,6 +153,8 @@ export default function DashboardPage() {
     ) => {
       const moduleUnavailable =
         messagesFor(language).dashboard.moduleUnavailable;
+      const isLatest = begin(path.split("?")[0]);
+      const isCurrent = () => isLatest() && !signal?.aborted;
       setLoading(true);
       setError(null);
       try {
@@ -398,15 +164,15 @@ export default function DashboardPage() {
         if (!response.ok)
           throw await apiErrorFromResponse(response, moduleUnavailable);
         const payload = (await response.json()) as T;
-        if (!signal?.aborted) setValue(payload);
+        if (isCurrent()) setValue(payload);
       } catch (error) {
-        if (signal?.aborted) return;
+        if (!isCurrent()) return;
         setError(userFacingError(error, moduleUnavailable));
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     },
-    [language],
+    [begin, language],
   );
   const monthQuery = selectedMonth
     ? `?year=${selectedMonth.slice(0, 4)}&month=${selectedMonth.slice(5, 7)}`
@@ -540,6 +306,7 @@ export default function DashboardPage() {
         ? copy.fixRejectedWio
         : copy.openWio
     : copy.recordWio;
+  const explainedDay = heatmap?.find((day) => day.date === explainedDate);
   const weekdayLabels = [
     copy.weekdayMonday,
     copy.weekdayTuesday,
@@ -561,8 +328,6 @@ export default function DashboardPage() {
           <p className="text-base-content/70 mt-2 max-w-2xl">{copy.intro}</p>
         </header>
 
-        <TransitionBaselineCard onSaved={loadRatio} />
-
         <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
           <Module
             error={todayError}
@@ -577,7 +342,7 @@ export default function DashboardPage() {
                 <p>
                   {today?.eligibility_reason
                     ? formatMessage(copy.unavailableReason, {
-                        reason: today.eligibility_reason,
+                        reason: dateReason(today.eligibility_reason, copy),
                       })
                     : today?.review_state
                       ? formatMessage(copy.currentState, {
@@ -624,8 +389,6 @@ export default function DashboardPage() {
                       approvedLabel={copy.approvedStream}
                       balanceLabel={copy.deficitOrExcess}
                       expectedLabel={ratio.expected_display}
-                      explanation={copy.selfApprovalExplanation}
-                      selfApprovalApplies={ratio.self_approval_applies}
                       selfSubmitted={{
                         days: ratio.self_submitted_days,
                         ratio: ratio.self_submitted_ratio_display,
@@ -663,7 +426,7 @@ export default function DashboardPage() {
                       </div>
                     </dl>
                     <p className="text-base-content/70 text-sm">
-                      {ratio.period_state}
+                      {periodStateLabel(ratio.period_state)}
                       {ratio.reconciliation_cutoff
                         ? formatMessage(copy.cutoffSuffix, {
                             date: formatDate(
@@ -679,7 +442,9 @@ export default function DashboardPage() {
                     </p>
                   </>
                 ) : (
-                  <p>{ratio?.message}</p>
+                  <p>
+                    {apiMessage(ratio?.message ?? "", copy.moduleUnavailable)}
+                  </p>
                 )}
                 <div className="card-actions">
                   <Link className="btn" href="/reports">
@@ -704,17 +469,20 @@ export default function DashboardPage() {
                 </p>
                 {projection ? (
                   <>
+                    <p className="font-medium">
+                      {coverageSentence(projection, plannerCopy)}
+                    </p>
                     <div className="stats stats-vertical bg-base-100 sm:stats-horizontal xl:stats-vertical w-full shadow-sm">
                       <div className="stat gap-1 px-4 py-3">
                         <div className="stat-title">
                           {plannerCopy.firmMinimum}
                         </div>
                         <div className="stat-value text-2xl">
-                          {projection.minimum_planned_fraction}
+                          {projection.minimum_covered_days}
                         </div>
                         <div className="stat-desc">
                           {formatMessage(plannerCopy.firmMinimumValue, {
-                            value: projection.minimum_planned_fraction,
+                            approved: projection.approved_days,
                             days: projection.firm_office_days,
                           })}
                         </div>
@@ -724,11 +492,10 @@ export default function DashboardPage() {
                           {plannerCopy.flexibleMaximum}
                         </div>
                         <div className="stat-value text-2xl">
-                          {projection.maximum_planned_fraction}
+                          {projection.maximum_covered_days}
                         </div>
                         <div className="stat-desc">
                           {formatMessage(plannerCopy.flexibleMaximumValue, {
-                            value: projection.maximum_planned_fraction,
                             days: projection.flexible_office_days,
                           })}
                         </div>
@@ -828,6 +595,7 @@ export default function DashboardPage() {
                 <div
                   className="mt-4 grid grid-cols-7 gap-1"
                   aria-label={copy.heatmapLabel}
+                  role="group"
                 >
                   {weekdayLabels.map((weekday) => (
                     <span
@@ -839,7 +607,7 @@ export default function DashboardPage() {
                     </span>
                   ))}
                   {Array.from(
-                    { length: mondayOffset(selectedMonth) },
+                    { length: leadingDays(selectedMonth, 1) },
                     (_, index) => (
                       <span
                         aria-hidden="true"
@@ -850,7 +618,8 @@ export default function DashboardPage() {
                     ),
                   )}
                   {heatmap?.map((day) => {
-                    const visual = heatmapVisual(heatmapState(day), copy);
+                    const state = heatmapState(day);
+                    const visual = heatmapVisual(state, copy);
                     const label = formatMessage(copy.heatmapDayLabel, {
                       date: formatDate(day.date),
                       state: stateLabel(day, copy),
@@ -865,35 +634,48 @@ export default function DashboardPage() {
                         </span>
                       </>
                     );
-                    const href =
-                      day.action === "open" && day.record_id
-                        ? `/work-in-office/${day.record_id}`
-                        : day.action === "create"
-                          ? `/work-in-office/new?date=${day.date}`
-                          : null;
-                    return href ? (
+                    const action = heatmapAction(day, copy);
+                    return action ? (
                       <Link
-                        aria-label={label}
+                        aria-label={`${label}. ${action.label}`}
                         className={`btn btn-sm min-h-11 border ${visual.className}`}
-                        data-heatmap-state={heatmapState(day).key}
-                        href={href}
+                        data-heatmap-state={state.key}
+                        href={action.href}
                         key={day.date}
                       >
                         {content}
                       </Link>
                     ) : (
-                      <span
-                        aria-disabled="true"
+                      <button
                         aria-label={label}
-                        className={`btn btn-sm min-h-11 cursor-default border ${visual.className}`}
-                        data-heatmap-state={heatmapState(day).key}
+                        className={`btn btn-sm min-h-11 border ${visual.className}`}
+                        data-heatmap-state={state.key}
                         key={day.date}
-                        title={stateLabel(day, copy)}
+                        onClick={() => setExplainedDate(day.date)}
+                        type="button"
                       >
                         {content}
-                      </span>
+                      </button>
                     );
                   })}
+                </div>
+                <div className="mt-3 min-h-6 text-sm" role="status">
+                  {explainedDay ? (
+                    <p>
+                      {formatMessage(copy.heatmapDayLabel, {
+                        date: formatDate(explainedDay.date),
+                        state: stateLabel(explainedDay, copy),
+                      })}{" "}
+                      {explainedDay.intention ? (
+                        <Link
+                          className="link"
+                          href={`/planner?date=${explainedDay.date}`}
+                        >
+                          {copy.openInPlanner}
+                        </Link>
+                      ) : null}
+                    </p>
+                  ) : null}
                 </div>
                 <section aria-labelledby="heatmap-legend" className="mt-4">
                   <h3 className="text-sm font-semibold" id="heatmap-legend">
@@ -982,13 +764,11 @@ export default function DashboardPage() {
                         <li className="list-row" key={`plan-${intention.id}`}>
                           <span>{formatDate(intention.date)}</span>
                           <span>
-                            {formatMessage(copy.planIntention, {
-                              commitment: commitmentLabel(
-                                intention.commitment,
-                                copy,
-                              ),
-                              location: locationLabel(intention.location, copy),
-                            })}
+                            {intentionLabel(
+                              intention.location,
+                              intention.commitment,
+                              copy,
+                            )}
                           </span>
                         </li>
                       ))}

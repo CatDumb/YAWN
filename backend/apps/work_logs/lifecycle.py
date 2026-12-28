@@ -16,6 +16,7 @@ from apps.work_logs.models import (
     Project,
     ProjectBaseLocationAssignment,
     ProjectStatusRule,
+    set_current_base_location,
 )
 
 
@@ -73,77 +74,48 @@ def validate_period_policy_coverage(period: FiscalPeriod):
 
 
 @transaction.atomic
-def synchronize_current_base_locations(*, at=None):
-    """Refresh denormalized current-location projections from dated history."""
+def synchronize_current_base_locations(*, at=None, company=None):
+    """Apply dated locations that are now in effect to the current-location fallback."""
     at = at or timezone.now()
     changed = 0
-    companies = list(Company.objects.select_for_update().filter(is_active=True))
-    for company in companies:
-        local_day = timezone.localtime(at, ZoneInfo(company.timezone)).date()
-        employee_versions = (
-            EmployeeBaseLocationAssignment.objects.filter(
-                employee__company=company,
+    companies = Company.objects.select_for_update().filter(is_active=True).order_by("pk")
+    if company is not None:
+        companies = companies.filter(pk=company.pk)
+    for locked_company in list(companies):
+        local_day = timezone.localtime(at, ZoneInfo(locked_company.timezone)).date()
+        for owner_model, history in (
+            (CompanyMembership, EmployeeBaseLocationAssignment),
+            (Project, ProjectBaseLocationAssignment),
+        ):
+            field = history.location_owner
+            current = history.objects.filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=local_day),
                 effective_from__lte=local_day,
+                **{f"{field}__company": locked_company},
             )
-            .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=local_day))
-            .order_by("employee_id", "-effective_from", "-pk")
-        )
-        employee_locations = {}
-        for version in employee_versions:
-            employee_locations.setdefault(version.employee_id, version.base_location_id)
-        memberships = list(
-            CompanyMembership.objects.filter(pk__in=employee_locations).only(
-                "pk", "base_location_id"
-            )
-        )
-        changed_memberships = []
-        for membership in memberships:
-            location_id = employee_locations[membership.pk]
-            if membership.base_location_id != location_id:
-                membership.base_location_id = location_id
-                changed_memberships.append(membership)
-        CompanyMembership.objects.bulk_update(changed_memberships, ["base_location"])
-        changed += len(changed_memberships)
-        project_versions = (
-            ProjectBaseLocationAssignment.objects.filter(
-                project__company=company,
-                effective_from__lte=local_day,
-            )
-            .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=local_day))
-            .order_by("project_id", "-effective_from", "-pk")
-        )
-        project_locations = {}
-        for version in project_versions:
-            project_locations.setdefault(version.project_id, version.base_location_id)
-        projects = list(
-            Project.objects.filter(pk__in=project_locations).only("pk", "base_location_id")
-        )
-        changed_projects = []
-        for project in projects:
-            location_id = project_locations[project.pk]
-            if project.base_location_id != location_id:
-                project.base_location_id = location_id
-                changed_projects.append(project)
-        Project.objects.bulk_update(changed_projects, ["base_location"])
-        changed += len(changed_projects)
+            owners = {
+                owner.pk: owner
+                for owner in owner_model.objects.select_for_update()
+                .filter(pk__in=current.values(field))
+                .order_by("pk")
+            }
+            for version in current.order_by(field, "-effective_from", "-pk"):
+                owner = owners.pop(getattr(version, f"{field}_id"), None)
+                if owner is not None:
+                    changed += set_current_base_location(owner, version)
     return changed
 
 
 @transaction.atomic
-def advance_fiscal_period_states(*, at=None):
-    """Advance all non-final periods to their date-derived persisted state."""
+def advance_fiscal_period_states(*, at=None, company=None):
+    """Advance non-final periods, of one company or all, to their date-derived state."""
     at = at or timezone.now()
-    company_ids = (
-        FiscalPeriod.objects.exclude(state=FiscalPeriod.State.FINAL)
-        .values_list("company_id", flat=True)
-        .distinct()
-    )
-    list(Company.objects.select_for_update().filter(pk__in=company_ids))
-    periods = list(
-        FiscalPeriod.objects.select_for_update()
-        .select_related("company")
-        .exclude(state=FiscalPeriod.State.FINAL)
-    )
+    open_periods = FiscalPeriod.objects.exclude(state=FiscalPeriod.State.FINAL)
+    if company is not None:
+        open_periods = open_periods.filter(company=company)
+    company_ids = open_periods.values_list("company_id", flat=True).distinct()
+    list(Company.objects.select_for_update().filter(pk__in=company_ids).order_by("pk"))
+    periods = list(open_periods.select_for_update().select_related("company"))
     due = [(period, _due_state(period, at=at)) for period in periods]
     for period, state in due:
         if state == FiscalPeriod.State.ACTIVE:
@@ -158,5 +130,5 @@ def advance_fiscal_period_states(*, at=None):
     for period, state in changes:
         if period.state != state:
             _persist_state(period, state)
-    synchronize_current_base_locations(at=at)
+    synchronize_current_base_locations(at=at, company=company)
     return len(changes)

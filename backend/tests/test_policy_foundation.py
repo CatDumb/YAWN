@@ -489,7 +489,7 @@ def test_ratio_ledger_query_count_does_not_grow_per_calendar_day(policy_employee
     assert query_count_for(31) == query_count_for(7)
 
 
-def test_used_assignment_and_rule_are_immutable(policy_employee):
+def test_used_assignment_and_rule_can_only_be_end_dated(policy_employee):
     location = BaseLocation.objects.create(company=policy_employee.company, name="HQ", code="hq")
     policy_employee.base_location = location
     policy_employee.save(update_fields=["base_location"])
@@ -511,11 +511,34 @@ def test_used_assignment_and_rule_are_immutable(policy_employee):
         assignment_snapshot={"id": assignment.pk, "status": "same_base"},
         policy_snapshot={"rule": {"id": rule.pk, "fraction": "1.00"}},
     )
-    assignment.effective_to = date(2026, 12, 31)
-    with pytest.raises(ValidationError, match="cannot be changed"):
-        assignment.full_clean()
-    with pytest.raises(ValidationError, match="cannot be deleted"):
-        rule.delete()
+    for version in (assignment, rule):
+        version.effective_to = timezone.localdate() - timedelta(days=1)
+        with pytest.raises(ValidationError, match="versions are immutable"):
+            version.save()
+        version.effective_to = date(2026, 12, 31)
+        version.save()
+        with pytest.raises(ValidationError, match="cannot be deleted"):
+            version.delete()
+
+    # The end date makes room for a successor, while the used version keeps its values.
+    other_project = Project.objects.create(
+        company=policy_employee.company, name="Next", code="next", base_location=location
+    )
+    EmployeeProjectAssignment.objects.create(
+        employee=policy_employee, project=other_project, effective_from=date(2027, 1, 1)
+    )
+    ProjectStatusRule.objects.create(
+        company=policy_employee.company,
+        assignment_status=ProjectStatusRule.AssignmentStatus.SAME_BASE,
+        effective_from=date(2027, 1, 1),
+        expected_fraction=Decimal("0.50"),
+    )
+    assignment.project = other_project
+    with pytest.raises(ValidationError, match="versions are immutable"):
+        assignment.save()
+    rule.expected_fraction = Decimal("0.50")
+    with pytest.raises(ValidationError, match="versions are immutable"):
+        rule.save()
 
 
 def test_work_log_admin_is_scoped_to_hr_company(policy_employee):

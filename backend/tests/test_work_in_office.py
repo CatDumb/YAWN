@@ -19,6 +19,7 @@ from apps.work_logs.approvals import assign_pending_record
 from apps.work_logs.models import CompanyHoliday, FiscalPeriod, WorkInOfficeRecord
 from apps.work_logs.services import (
     company_date,
+    reject_record,
     reverse_approved_record,
     save_record,
     undo_self_approval,
@@ -666,6 +667,94 @@ def test_rejected_record_cannot_escape_to_draft(
     assert response.status_code == 400
     record.refresh_from_db()
     assert record.review_state == WorkInOfficeRecord.ReviewState.REJECTED
+
+
+def test_rejected_record_can_resubmit_or_close_as_not_in_office(employee_client):
+    client, membership = employee_client
+    today = timezone.localdate()
+    manager = User.objects.create_user(email="manager@example.com")
+    manager_membership = CompanyMembership.objects.create(
+        user=manager,
+        company=membership.company,
+        role=CompanyMembership.Role.MANAGER,
+    )
+    ManagerAssignment.objects.create(
+        manager=manager_membership,
+        employee=membership,
+        effective_from=today - timedelta(days=1),
+    )
+    pending = WorkInOfficeRecord.objects.create(
+        employee=membership,
+        work_date=today,
+        location_choice=WorkInOfficeRecord.LocationChoice.IN_OFFICE,
+        review_state=WorkInOfficeRecord.ReviewState.PENDING,
+    )
+    rejected = reject_record(record=pending, actor=manager, reason="Need clarification")
+    assert rejected.review_state == WorkInOfficeRecord.ReviewState.REJECTED
+    assert rejected.correction_deadline is not None
+    resubmitted = client.put(
+        f"/api/v1/work-in-office/{rejected.pk}/",
+        create_payload(
+            today,
+            location_choice="in_office",
+            note="Clarified",
+            version=rejected.version,
+        ),
+        content_type="application/json",
+    )
+    assert resubmitted.status_code == 200
+    assert resubmitted.json()["review_state"] == WorkInOfficeRecord.ReviewState.PENDING
+
+    rejected_again = reject_record(
+        record=WorkInOfficeRecord.objects.get(pk=rejected.pk),
+        actor=manager,
+        reason="Still not enough",
+    )
+    closed = client.put(
+        f"/api/v1/work-in-office/{rejected_again.pk}/",
+        create_payload(
+            today,
+            location_choice="not_in_office",
+            note="",
+            version=rejected_again.version,
+        ),
+        content_type="application/json",
+    )
+    assert closed.status_code == 200
+    assert closed.json()["review_state"] == WorkInOfficeRecord.ReviewState.NOT_REQUIRED
+    assert AuditEvent.objects.filter(event_type="work_logs.record_rejected").count() == 2
+
+    # A corrected in-office claim goes back to the same manager, who can approve it.
+    claim = WorkInOfficeRecord.objects.create(
+        employee=membership,
+        work_date=today - timedelta(days=1),
+        location_choice=WorkInOfficeRecord.LocationChoice.IN_OFFICE,
+        review_state=WorkInOfficeRecord.ReviewState.PENDING,
+    )
+    rejected_claim = reject_record(record=claim, actor=manager, reason="No badge")
+    corrected = client.put(
+        f"/api/v1/work-in-office/{claim.pk}/",
+        create_payload(
+            claim.work_date,
+            location_choice="in_office",
+            note="Badge attached",
+            version=rejected_claim.version,
+        ),
+        content_type="application/json",
+    )
+    assert corrected.status_code == 200
+    claim.refresh_from_db()
+    assert claim.approval_owner_snapshot["membership_id"] == manager_membership.pk
+    assert claim.approver_note == ""
+    assert claim.correction_deadline is None
+    client.force_login(manager)
+    approved = client.post(
+        f"/api/v1/approvals/{claim.pk}/approve/",
+        {"version": claim.version},
+        content_type="application/json",
+    )
+    assert approved.status_code == 200
+    assert approved.json()["review_state"] == WorkInOfficeRecord.ReviewState.APPROVED
 
 
 def test_rejected_not_in_office_correction_has_distinct_audit_event(employee_client):

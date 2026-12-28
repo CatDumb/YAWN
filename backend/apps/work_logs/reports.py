@@ -1,18 +1,23 @@
 import csv
-from datetime import date
+from datetime import date, timedelta
 from io import StringIO
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
 
 from apps.work_logs.models import (
+    EmployeeBaseLocationAssignment,
+    EmployeeProjectAssignment,
     FinalizedLedgerRevision,
     FiscalPeriod,
+    ProjectBaseLocationAssignment,
     WioTransitionBaseline,
     WorkInOfficeRecord,
 )
 from apps.work_logs.ratio import calculate_ratio, ratio_ledger
+from apps.work_logs.services import company_today
 
 CSV_COPY = {
     "en": {
@@ -26,6 +31,9 @@ CSV_COPY = {
             "Review state",
             "Approval method",
             "Source",
+            "Assignment status",
+            "Rule version",
+            "Work location",
         ],
         "period": "Fiscal period",
         "period_id": "Fiscal period ID",
@@ -34,6 +42,9 @@ CSV_COPY = {
         "range_separator": "to",
         "revision": "Revision",
         "live": "live",
+        "correction": "Correction",
+        "corrects": "Corrects revision {revision}",
+        "reasons": {},
         "true": "Yes",
         "false": "No",
         "states": {
@@ -54,6 +65,9 @@ CSV_COPY = {
             "Trạng thái duyệt",
             "Phương thức duyệt",
             "Nguồn",
+            "Tình trạng phân công",
+            "Phiên bản quy tắc",
+            "Địa điểm làm việc",
         ],
         "period": "Kỳ tài chính",
         "period_id": "ID kỳ tài chính",
@@ -62,6 +76,15 @@ CSV_COPY = {
         "range_separator": "đến",
         "revision": "Bản chốt",
         "live": "đang tính",
+        "correction": "Hiệu chỉnh",
+        "corrects": "Hiệu chỉnh bản chốt {revision}",
+        "reasons": {
+            "Weekend": "Cuối tuần",
+            "Public holiday": "Ngày nghỉ lễ",
+            "Approved leave": "Nghỉ phép đã duyệt",
+            "Approved remote-work exception": "Ngoại lệ làm việc từ xa đã duyệt",
+            "Legacy carry-forward": "Số dư chuyển từ hệ thống cũ",
+        },
         "true": "Có",
         "false": "Không",
         "states": {
@@ -114,6 +137,7 @@ def report_for(*, employee, start_date, end_date):
     if period.state == FiscalPeriod.State.FINAL:
         revision = (
             FinalizedLedgerRevision.objects.filter(period=period, employee=employee)
+            .select_related("predecessor")
             .order_by("-revision")
             .first()
         )
@@ -166,7 +190,7 @@ def report_for(*, employee, start_date, end_date):
             employee=employee,
             start_date=start_date,
             end_date=end_date,
-            as_of_date=min(timezone.localdate(), end_date),
+            as_of_date=min(company_today(employee.company), end_date),
         )
     pending = WorkInOfficeRecord.objects.filter(
         employee=employee,
@@ -208,6 +232,30 @@ def report_for(*, employee, start_date, end_date):
     }
 
 
+def remaining_eligible_days(employee, period):
+    """Eligible days after today in this period, or None when future policy is incomplete."""
+    if period.state == FiscalPeriod.State.FINAL:
+        return 0
+    start = max(company_today(employee.company) + timedelta(days=1), period.start_date)
+    if start > period.end_date:
+        return 0
+    try:
+        future = ratio_ledger(
+            employee=employee,
+            start_date=start,
+            end_date=period.end_date,
+            as_of_date=period.end_date,
+        )
+    except ValidationError:
+        return None
+    return sum(1 for day in future["days"] if day.expected_fraction > 0)
+
+
+def corrected_revision(report):
+    predecessor = report["revision"].predecessor if report["revision"] else None
+    return predecessor.revision if predecessor else None
+
+
 def csv_response(report, *, start_date, end_date, language="en"):
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = "attachment; filename=work-in-office-report.csv"
@@ -217,9 +265,12 @@ def csv_response(report, *, start_date, end_date, language="en"):
 
     def safe(value):
         text = str(value or "")
-        return f"'{text}" if text[:1] in {"=", "+", "-", "@"} else text
+        return f"'{text}" if text[:1] in {"=", "+", "-", "@", "\t", "\r", "\n"} else text
 
-    state = copy["states"].get(report["period"].state, report["period"].state)
+    def reason(value):
+        return "; ".join(copy["reasons"].get(part, part) for part in (value or "").split("; "))
+
+    state = copy["states"].get(report["period"].derived_state, report["period"].derived_state)
     writer.writerow([copy["period"], safe(report["period"].name)])
     writer.writerow([copy["period_id"], report["period"].pk])
     writer.writerow([copy["period_state"], safe(state)])
@@ -231,29 +282,74 @@ def csv_response(report, *, start_date, end_date, language="en"):
     )
     revision = report["revision"].revision if report["revision"] else copy["live"]
     writer.writerow([copy["revision"], safe(revision)])
+    corrects = corrected_revision(report)
+    writer.writerow(
+        [
+            copy["correction"],
+            copy["corrects"].format(revision=corrects) if corrects else copy["false"],
+        ]
+    )
     writer.writerow(copy["headers"])
     for row in report["ledger"]:
         writer.writerow(
             [
                 safe(row["date"]),
                 copy["true"] if row["eligible"] else copy["false"],
-                safe(row["reason"]),
+                safe(reason(row["reason"])),
                 safe(row["expected_fraction"]),
                 safe(row["approval_credit"]),
                 safe(row.get("self_submitted_credit", row["approval_credit"])),
                 safe(row.get("review_state")),
                 safe(row.get("approval_method")),
                 safe(row.get("source", "daily")),
+                safe(row.get("assignment_status")),
+                safe(row.get("rule_version")),
+                safe(row.get("location_choice")),
             ]
         )
     response.write("\ufeff" + output.getvalue())
     return response
 
 
+def _ledger_input_versions(*, employee, period, days, records):
+    """Identify the dated inputs behind a frozen ledger, without private content."""
+
+    def overlapping(queryset):
+        return queryset.filter(effective_from__lte=period.end_date).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=period.start_date)
+        )
+
+    def ids(queryset):
+        return list(queryset.order_by("pk").values_list("pk", flat=True))
+
+    assignments = overlapping(EmployeeProjectAssignment.objects.filter(employee=employee))
+    baseline = WioTransitionBaseline.objects.filter(employee=employee, period=period).first()
+    return {
+        "project_assignments": ids(assignments),
+        "employee_base_locations": ids(
+            overlapping(EmployeeBaseLocationAssignment.objects.filter(employee=employee))
+        ),
+        "project_base_locations": ids(
+            overlapping(
+                ProjectBaseLocationAssignment.objects.filter(
+                    project__in=assignments.values("project")
+                )
+            )
+        ),
+        "policy_rules": sorted({day.rule_version for day in days if day.rule_version}),
+        "record_versions": {str(record.pk): record.version for record in records},
+        "transition_baseline": (
+            {"id": baseline.pk, "version": baseline.version} if baseline else None
+        ),
+    }
+
+
 def freeze_period_ledgers(period):
     """Finalization step: freeze one complete, reproducible ledger per employee."""
-    employees = period.company.memberships.filter(is_active=True)
+    # Inactive members too: their report must still work if they are reactivated later.
+    employees = period.company.memberships.all()
     created = 0
+    skipped = []
     correction_token = period.reopened_at.isoformat() if period.reopened_at else None
     for employee in employees:
         latest = (
@@ -272,13 +368,27 @@ def freeze_period_ledgers(period):
                 work_date__range=(period.start_date, period.end_date),
             )
         }
-        result = ratio_ledger(
-            employee=employee,
-            start_date=period.start_date,
-            end_date=period.end_date,
-            as_of_date=period.end_date,
-        )
-        input_versions = {"frozen_at": timezone.now().isoformat()}
+        try:
+            result = ratio_ledger(
+                employee=employee,
+                start_date=period.start_date,
+                end_date=period.end_date,
+                as_of_date=period.end_date,
+            )
+        except ValidationError:
+            if employee.is_active:
+                raise
+            skipped.append(employee.pk)
+            continue
+        input_versions = {
+            "frozen_at": timezone.now().isoformat(),
+            **_ledger_input_versions(
+                employee=employee,
+                period=period,
+                days=result["days"],
+                records=records.values(),
+            ),
+        }
         if correction_token:
             input_versions["correction_reopened_at"] = correction_token
             if latest:
@@ -300,4 +410,7 @@ def freeze_period_ledgers(period):
             input_versions=input_versions,
         )
         created += 1
-    return {"revisions_created": created}
+    metadata = {"revisions_created": created}
+    if skipped:
+        metadata["skipped_inactive_membership_ids"] = skipped
+    return metadata

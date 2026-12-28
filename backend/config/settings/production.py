@@ -13,6 +13,21 @@ if SECRET_KEY.startswith("django-insecure-"):  # noqa: F405
 if not env("DJANGO_ALLOWED_HOSTS", default=""):  # noqa: F405
     raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must be set in production.")
 
+
+def _validate_private_storage():
+    required = {
+        "WIO_R2_BUCKET": WIO_R2_BUCKET,  # noqa: F405
+        "WIO_R2_ACCOUNT_ID": WIO_R2_ACCOUNT_ID,  # noqa: F405
+        "WIO_R2_ACCESS_KEY_ID": WIO_R2_ACCESS_KEY_ID,  # noqa: F405
+        "WIO_R2_SECRET_ACCESS_KEY": WIO_R2_SECRET_ACCESS_KEY,  # noqa: F405
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise ImproperlyConfigured(f"Production requires {', '.join(missing)}.")
+
+
+_validate_private_storage()
+
 EMAIL_BACKEND = env("DJANGO_EMAIL_BACKEND", default="")  # noqa: F405
 EMAIL_HOST = env("DJANGO_EMAIL_HOST", default="").strip()  # noqa: F405
 _email_port = env("DJANGO_EMAIL_PORT", default="").strip()  # noqa: F405

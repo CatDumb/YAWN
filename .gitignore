@@ -49,6 +49,7 @@ postgres-data/
 redis-data/
 docker-data/
 staticfiles/
+private-media/
 schema.generated.yml
 *.log
 

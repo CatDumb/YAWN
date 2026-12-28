@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.models import Company
+from apps.accounts.models import Company, User
 from apps.audit.models import AuditEvent
 from apps.work_logs.approvals import expire_pending_for_period
 from apps.work_logs.models import FiscalFinalizationStep, FiscalPeriod
@@ -24,16 +24,24 @@ def _step_current(period: FiscalPeriod, checkpoint: FiscalFinalizationStep) -> b
 
 
 @transaction.atomic
-def run_finalization(period_id: int):
+def run_finalization(period_id: int, *, automatic=False, actor=None, reason=None):
+    """Close a period. A person closing it by hand passes ``actor`` and ``reason`` for the audit."""
     company_id = FiscalPeriod.objects.values_list("company_id", flat=True).get(pk=period_id)
     Company.objects.select_for_update().get(pk=company_id)
     period = FiscalPeriod.objects.select_for_update().get(pk=period_id)
     if period.company_id != company_id:
         raise RuntimeError("Fiscal period changed while acquiring its company lock.")
     if period.state == FiscalPeriod.State.FINAL:
+        if actor is not None:
+            raise ValidationError("This fiscal period is already final.")
         return period
+    if automatic and period.reopened_at is not None:
+        return period  # Reopened while the job waited for the lock: only a person closes it.
     if timezone.now() < period.reconciliation_cutoff:
         raise ValidationError("Fiscal period cutoff has not passed.")
+    if actor is not None:
+        # The audit rows need this user at commit; lock early to keep the usual lock order.
+        User.objects.select_for_update().get(pk=actor.pk)
     steps = (
         (
             "expire_unresolved_claims",
@@ -79,8 +87,10 @@ def run_finalization(period_id: int):
     period.state = FiscalPeriod.State.FINAL
     period.save(update_fields=["state", "updated_at"])
     AuditEvent.objects.create(
+        actor=actor,
         event_type="work_logs.period_finalized",
         target_type="work_logs.FiscalPeriod",
         target_id=str(period.pk),
+        metadata={"reason": reason} if reason else {},
     )
     return period

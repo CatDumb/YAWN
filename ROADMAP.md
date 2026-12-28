@@ -45,6 +45,9 @@ MVP calculation rules:
 
 ## Delivery phases
 
+Phases 1 to 6 are built and await the owner's hand test (2026-12-28). Decisions that differ from this file
+are in [docs/agents/decisions.md](docs/agents/decisions.md).
+
 ### Phase 1: Foundation
 
 - Create Next.js frontend and Django + Django REST Framework backend.
@@ -119,8 +122,6 @@ MVP calculation rules:
 ### Phase 8: Future engagement
 
 - Add personal achievement badges only after pilot feedback confirms activity metrics are useful, fair, and resistant to gaming.
-- Add i18n and a user-selectable theme switch; keep light as default while respecting the operating system's dark
-  preference until then.
 
 ## Deployment plan
 
@@ -128,7 +129,7 @@ MVP calculation rules:
 - Frontend deploys to Vercel.
 - Django API deploys as a Docker service on Render or equivalent managed container platform.
 - PostgreSQL uses managed hosting with automated backups.
-- Evidence images use private S3-compatible object storage, not container or server disk.
+- Evidence images use private Cloudflare R2 storage, not container or server disk.
 - CI builds and tests Docker images before deployment.
 - Production deployment runs migrations before starting the new application version.
 - Use separate development, staging, and production environments.

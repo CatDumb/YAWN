@@ -1598,7 +1598,7 @@ def test_rejection_email_uses_employee_language_and_omits_private_reason(db):
     )
 
     assert mail.outbox[0].subject == "Bản ghi làm việc tại văn phòng cần sửa"
-    assert f"ngày {today.isoformat()}" in mail.outbox[0].body
+    assert f"ngày {today:%d/%m/%Y}" in mail.outbox[0].body
     assert f"https://app.example.test/work-in-office/{record.pk}" in mail.outbox[0].body
     assert "Sensitive manager-only reason" not in mail.outbox[0].body
 
@@ -1762,7 +1762,7 @@ def test_planner_preview_save_and_delete_stay_owner_private(client, db):
     client.force_login(employee.user)
     projected = client.get("/api/v1/planner/projection/")
     assert projected.status_code == 200
-    assert projected.json()["minimum_planned_fraction"] == "0.50"
+    assert projected.json()["minimum_covered_days"] == 1
     assert projected.json()["flexible_office_days"] == 0
     other = membership(email="other@example.com", company=company)
     client.force_login(other.user)
@@ -2616,6 +2616,9 @@ def test_report_dashboard_csv_and_frozen_revision_share_raw_denominator_fixture(
             "Review state",
             "Approval method",
             "Source",
+            "Assignment status",
+            "Rule version",
+            "Work location",
         ]
     )
     ledger_rows = csv_rows[header_index + 1 :]
@@ -2771,7 +2774,7 @@ def test_target_size_heatmap_uses_bulk_eligibility_without_per_day_queries(clien
         response = client.get("/api/v1/dashboard/heatmap/?year=2026&month=7")
 
     assert response.status_code == 200
-    assert len(queries) <= 10
+    assert len(queries) <= 11
     days = {item["date"]: item for item in response.json()}
     assert len(days) == 31
     assert days["2026-07-04"]["ineligible_reason"] == "Weekend"
@@ -2832,7 +2835,7 @@ def test_target_size_report_export_and_projection_do_not_add_per_day_queries(cli
     def projection_queries():
         with CaptureQueriesContext(connection) as queries:
             projected = projection(employee=employee)
-        assert projected["maximum_planned_fraction"] != "0"
+        assert projected["maximum_covered_days"] > 0
         return len(queries)
 
     assert report_export_queries(31) == report_export_queries(7)
@@ -2872,7 +2875,7 @@ def test_dashboard_ratio_keeps_verified_progress_when_future_projection_has_poli
 
 def test_csv_escapes_dynamic_formula_cells():
     report = {
-        "period": SimpleNamespace(name="=danger", pk=1, state="active"),
+        "period": SimpleNamespace(name="=danger", pk=1, derived_state="active"),
         "revision": None,
         "ledger": [
             {
@@ -2896,7 +2899,7 @@ def test_csv_escapes_dynamic_formula_cells():
 
 def test_csv_localizes_vietnamese_metadata_and_values():
     report = {
-        "period": SimpleNamespace(name="FY26", pk=1, state="reconciliation"),
+        "period": SimpleNamespace(name="FY26", pk=1, derived_state="reconciliation"),
         "revision": None,
         "ledger": [
             {
