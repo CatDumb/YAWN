@@ -503,11 +503,11 @@
     "book": "\u0110\u1eb7t ch\u1ed7 {seat}",
     "moveHere": "Chuy\u1ec3n sang ch\u1ed7 {seat}",
     "release": "H\u1ee7y ch\u1ed7 {seat}",
-    "booked": "B\u1ea1n \u0111\u00e3 \u0111\u1eb7t ch\u1ed7 {seat} cho ng\u00e0y n\u00e0y.",
-    "released": "\u0110\u00e3 h\u1ee7y ch\u1ed7 {seat}.",
-    "conflict": "Ch\u1ed7 n\u00e0y v\u1eeba c\u00f3 ng\u01b0\u1eddi \u0111\u1eb7t ho\u1eb7c kh\u00f4ng c\u00f2n s\u1eed d\u1ee5ng. Danh s\u00e1ch \u0111\u00e3 \u0111\u01b0\u1ee3c c\u1eadp nh\u1eadt; h\u00e3y ch\u1ecdn ch\u1ed7 kh\u00e1c.",
-    "bookFailed": "Kh\u00f4ng th\u1ec3 \u0111\u1eb7t ch\u1ed7 n\u00e0y. H\u00e3y th\u1eed l\u1ea1i.",
-    "releaseFailed": "Kh\u00f4ng th\u1ec3 h\u1ee7y ch\u1ed7 n\u00e0y. H\u00e3y th\u1eed l\u1ea1i.",
+    "booked": "B\u1ea1n \u0111\u00e3 \u0111\u1eb7t ch\u1ed7 {seat} cho ng\u00e0y {date}.",
+    "released": "\u0110\u00e3 h\u1ee7y ch\u1ed7 {seat} ng\u00e0y {date}.",
+    "conflict": "Ch\u1ed7 {seat} ng\u00e0y {date} v\u1eeba c\u00f3 ng\u01b0\u1eddi \u0111\u1eb7t ho\u1eb7c kh\u00f4ng c\u00f2n s\u1eed d\u1ee5ng. Danh s\u00e1ch \u0111ang hi\u1ec3n th\u1ecb \u0111\u00e3 \u0111\u01b0\u1ee3c c\u1eadp nh\u1eadt.",
+    "bookFailed": "Kh\u00f4ng th\u1ec3 \u0111\u1eb7t ch\u1ed7 {seat} ng\u00e0y {date}. H\u00e3y th\u1eed l\u1ea1i.",
+    "releaseFailed": "Kh\u00f4ng th\u1ec3 h\u1ee7y ch\u1ed7 {seat} ng\u00e0y {date}. H\u00e3y th\u1eed l\u1ea1i.",
     "seat": "Ch\u1ed7",
     "status": "Tr\u1ea1ng th\u00e1i",
     "action": "Thao t\u00e1c",
@@ -568,6 +568,8 @@
     "retiredDone": "\u0110\u00e3 ng\u1eebng s\u1eed d\u1ee5ng.",
     "restoredDone": "\u0110\u00e3 \u0111\u01b0a v\u00e0o s\u1eed d\u1ee5ng l\u1ea1i.",
     "changed": "D\u1eef li\u1ec7u v\u1eeba thay \u0111\u1ed5i. Tr\u1ea1ng th\u00e1i m\u1edbi nh\u1ea5t \u0111\u00e3 \u0111\u01b0\u1ee3c t\u1ea3i; h\u00e3y ki\u1ec3m tra r\u1ed3i th\u1eed l\u1ea1i.",
-    "saveFailed": "Kh\u00f4ng th\u1ec3 l\u01b0u. H\u00e3y th\u1eed l\u1ea1i."
+    "saveFailed": "Kh\u00f4ng th\u1ec3 l\u01b0u. H\u00e3y th\u1eed l\u1ea1i.",
+    "staleValues": "Ng\u01b0\u1eddi kh\u00e1c \u0111\u00e3 thay \u0111\u1ed5i c\u00e1c gi\u00e1 tr\u1ecb n\u00e0y. M\u1edbi nh\u1ea5t: {values}. N\u1ed9i dung b\u1ea1n nh\u1eadp v\u1eabn \u0111\u01b0\u1ee3c gi\u1eef nh\u01b0ng kh\u00f4ng th\u1ec3 l\u01b0u \u0111\u00e8.",
+    "loadLatest": "B\u1ecf n\u1ed9i dung \u0111\u00e3 nh\u1eadp v\u00e0 t\u1ea3i gi\u00e1 tr\u1ecb m\u1edbi nh\u1ea5t"
   }
 }

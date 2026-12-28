@@ -71,6 +71,9 @@ These are present now. Check whether they are still there before relying on this
   cases to message keys.
 - **`new Date("YYYY-MM-DD")` is UTC.** Existing code adds `T00:00:00` for local display. Take today's date
   from `/api/v1/work-in-office/meta/`, not from the browser.
+- **Date inputs break while typing** when they are controlled and ignore or react to an empty value: a
+  half-typed date reads as `""`. With `min` and `max` in one year, Chrome also locks the year and types its
+  digits as a month. See the date input in `features/seating/seat-picker.tsx`.
 - **i18n checks skip new feature folders** until they are added to `phase3Roots`.
 
 ## For Phase 6

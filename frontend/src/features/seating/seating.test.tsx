@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -67,7 +68,10 @@ function requests(method: string) {
   return apiFetch.mock.calls.filter(([, init]) => init?.method === method);
 }
 
-beforeEach(() => apiFetch.mockReset());
+// Braces matter: Vitest calls a returned function as cleanup.
+beforeEach(() => {
+  apiFetch.mockReset();
+});
 afterEach(cleanup);
 
 describe("SeatPicker", () => {
@@ -81,7 +85,7 @@ describe("SeatPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Book seat A1" }));
 
     expect(
-      await screen.findByText("Seat A1 is yours on this date."),
+      await screen.findByText("Seat A1 is yours on Jul 27, 2026."),
     ).toBeVisible();
     expect(JSON.parse(requests("POST")[0][1].body)).toEqual({
       seat_id: 11,
@@ -112,7 +116,7 @@ describe("SeatPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Book seat A1" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That seat was just taken",
+      "Seat A1 on Jul 27, 2026 was just taken",
     );
     expect(
       screen.getByRole("button", { name: "Seat A1: Taken by Ann Person" }),
@@ -170,6 +174,71 @@ describe("SeatPicker", () => {
       await screen.findByRole("group", { name: "Seat view" }),
     ).toBeVisible();
     expect(apiFetch.mock.lastCall?.[0]).toBe("/api/v1/seating/map/?");
+  });
+
+  it("keeps the new date usable when an older booking or release finishes late", async () => {
+    let finish: (response: Response) => void = () => undefined;
+    const maps: Record<string, SeatMap> = {
+      "2026-07-27": baseMap,
+      "2026-07-28": { ...baseMap, date: "2026-07-28" },
+      "2026-07-29": {
+        ...mineMap,
+        date: "2026-07-29",
+        my_booking: { ...mineMap.my_booking!, date: "2026-07-29" },
+      },
+    };
+    apiFetch.mockImplementation((path: string, init?: RequestInit) =>
+      init?.method
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve(json(maps[/date=([\d-]+)/.exec(path)![1]])),
+    );
+    const go = (value: string) =>
+      fireEvent.change(screen.getByLabelText("Date"), { target: { value } });
+    render(<SeatPicker initialDate="2026-07-27" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Seat A1: Free" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Book seat A1" }));
+    await waitFor(() => expect(requests("POST")).toHaveLength(1));
+    go("2026-07-29");
+    await screen.findByRole("button", { name: "Release seat A1" });
+    await act(async () => finish(json({ ...mineMap, seats: [] })));
+
+    expect(screen.getByText("Seat A1 is yours on Jul 27, 2026.")).toBeVisible();
+    expect(screen.queryByText("Loading seats")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Release seat A1" }));
+    await waitFor(() => expect(requests("DELETE")).toHaveLength(1));
+    go("2026-07-28");
+    await screen.findByText("You have no seat on this date.");
+    await act(async () => finish(new Response(null, { status: 204 })));
+    expect(
+      await screen.findByText("Seat A1 on Jul 29, 2026 is released."),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Seat A1: Free" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Date")).toHaveValue("2026-07-28");
+  });
+
+  it("keeps focus on the floor select while another floor loads", async () => {
+    const floors = [
+      baseMap.floors[0],
+      { id: 2, name: "Floor 2", base_location: "HQ" },
+    ];
+    apiFetch.mockResolvedValueOnce(json({ ...baseMap, floors }));
+    render(<SeatPicker initialDate="2026-07-27" />);
+    const select = await screen.findByLabelText("Floor");
+    select.focus();
+    apiFetch.mockResolvedValueOnce(
+      json({ ...baseMap, floors, floor: { ...baseMap.floor, ...floors[1] } }),
+    );
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.getByText("Loading seats")).toBeInTheDocument();
+    expect(select).toHaveValue("2");
+    await screen.findByRole("group", { name: "Seat map of Floor 2" });
+    expect(screen.getByLabelText("Floor")).toHaveFocus();
   });
 
   it("keeps the seats usable when the plan image fails", async () => {
@@ -314,6 +383,117 @@ describe("FloorEditor", () => {
       "Use a valid JPEG, PNG or WebP image of at most 5 MB.",
     );
     expect(requests("PUT")[0][1].body.get("version")).toBe("4");
+  });
+
+  /** A colleague's change, as the next load returns it. */
+  function changedByColleague() {
+    const next = editorWith(0);
+    Object.assign(next.floors[0], { name: "Renamed", version: 5 });
+    Object.assign(next.floors[0].seats[0], { label: "Z9", version: 3 });
+    return next;
+  }
+
+  it("never saves old floor values over a colleague's change", async () => {
+    let current = editorWith(0);
+    apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return json(current);
+      const sent = JSON.parse(String(init.body)).version;
+      return sent === current.floors[0].version
+        ? json({ id: 1, version: sent + 1 })
+        : json({ detail: "changed" }, 409);
+    });
+    render(<FloorEditor />);
+    const name = await screen.findByLabelText("Floor name");
+    fireEvent.change(name, { target: { value: "Mine" } });
+    current = changedByColleague();
+    fireEvent.click(screen.getByRole("button", { name: "Save floor" }));
+
+    expect(await screen.findByText(/Latest: Renamed \/ HQ \/ 0/)).toBeVisible();
+    expect(name).toHaveValue("Mine");
+    fireEvent.click(screen.getByRole("button", { name: "Save floor" }));
+    await waitFor(() => expect(requests("PUT")).toHaveLength(2));
+    expect(
+      requests("PUT").map(([, init]) => JSON.parse(init.body).version),
+    ).toEqual([4, 4]);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save floor" })).toBeEnabled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Discard my typing/ }));
+    expect(name).toHaveValue("Renamed");
+    fireEvent.change(name, { target: { value: "Final" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save floor" }));
+    expect(await screen.findByText("Floor saved.")).toBeVisible();
+    expect(JSON.parse(requests("PUT")[2][1].body)).toMatchObject({
+      name: "Final",
+      version: 5,
+    });
+  });
+
+  it("an untouched floor form follows a reload caused by another change", async () => {
+    apiFetch.mockResolvedValueOnce(json(editorWith(0)));
+    render(<FloorEditor />);
+    fireEvent.change(await screen.findByLabelText("Seat label"), {
+      target: { value: "B" },
+    });
+    apiFetch.mockResolvedValueOnce(json({ id: 12, version: 1 }, 201));
+    apiFetch.mockResolvedValueOnce(json(changedByColleague()));
+    fireEvent.submit(screen.getByLabelText("Seat label"));
+    expect(await screen.findByDisplayValue("Renamed")).toBeVisible();
+  });
+
+  it("never saves old seat values over a colleague's change", async () => {
+    apiFetch.mockResolvedValueOnce(json(editorWith(0)));
+    render(<FloorEditor />);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "Edit seat A1" }))[0],
+    );
+    fireEvent.change(screen.getByLabelText("Left (%)"), {
+      target: { value: "44" },
+    });
+    for (const count of [1, 2]) {
+      apiFetch.mockResolvedValueOnce(json({ detail: "changed" }, 409));
+      apiFetch.mockResolvedValueOnce(json(changedByColleague()));
+      fireEvent.click(screen.getByRole("button", { name: "Save seat" }));
+      await waitFor(() => expect(requests("PUT")).toHaveLength(count));
+      expect(
+        await screen.findByText(/Latest: Z9 \/ 10\.00 \/ 20\.00/),
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save seat" })).toBeEnabled(),
+      );
+    }
+    expect(
+      requests("PUT").map(([, init]) => JSON.parse(init.body).version),
+    ).toEqual([2, 2]);
+    expect(screen.getByLabelText("Left (%)")).toHaveValue(44);
+    fireEvent.click(screen.getByRole("button", { name: /^Discard my typing/ }));
+    expect(screen.getByLabelText("Seat label")).toHaveValue("Z9");
+    expect(screen.getByLabelText("Left (%)")).toHaveValue(10);
+  });
+
+  it("takes focus once per confirmation and lets the order field be empty", async () => {
+    const editor = editorWith(0);
+    editor.floors[0].seats.push({
+      ...editor.floors[0].seats[0],
+      id: 12,
+      label: "A2",
+    });
+    apiFetch.mockResolvedValueOnce(json(editor));
+    render(<FloorEditor />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Retire seat A1" }),
+    );
+    const label = screen.getByLabelText("Seat label");
+    label.focus();
+    fireEvent.change(label, { target: { value: "B" } });
+    expect(label).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Retire seat A2" }));
+    expect(screen.getByRole("alertdialog")).toHaveFocus();
+
+    const order = screen.getByLabelText("Order");
+    fireEvent.change(order, { target: { value: "" } });
+    expect(order).toHaveValue(null);
   });
 
   it("offers a retry when loading fails", async () => {

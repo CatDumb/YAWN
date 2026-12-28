@@ -1,10 +1,14 @@
 "use client";
 
 import { Check, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiError, isAbortError, userFacingError } from "../../lib/errors";
-import { formatMessage, messagesFor } from "../../lib/i18n";
+import {
+  formatMessage,
+  languageFromDocument,
+  messagesFor,
+} from "../../lib/i18n";
 import {
   bookSeat,
   getSeatMap,
@@ -42,6 +46,7 @@ function StateIcon({ seat }: { seat: MapSeat }) {
 export function SeatPicker({ initialDate }: { initialDate: string | null }) {
   const copy = messagesFor().seating;
   const [date, setDate] = useState(initialDate);
+  const dateRef = useRef<HTMLInputElement>(null);
   const [floorId, setFloorId] = useState<number | null>(null);
   const [reload, setReload] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; map: SeatMap }>();
@@ -55,6 +60,9 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
   const key = `${date}/${floorId}/${reload}`;
   // Never offer actions from the map of a different date or floor.
   const map = loaded?.key === key ? loaded.map : null;
+  // From the previous map while the next one loads, so the select keeps keyboard focus.
+  const floors = (map ?? loaded?.map)?.floors ?? [];
+  const shownDate = date ?? loaded?.map.date ?? "";
   const loadError = failure?.key === key ? failure.text : null;
 
   useEffect(() => {
@@ -74,6 +82,13 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
     return () => controller.abort();
   }, [copy, date, floorId, key]);
 
+  // Uncontrolled, because a half-typed date reads as empty and React would restore the old one.
+  // No min or max either: within one year Chrome locks the year and types its digits as a month.
+  useEffect(() => {
+    if (dateRef.current && dateRef.current.value !== shownDate)
+      dateRef.current.value = shownDate;
+  }, [shownDate]);
+
   function clearMessages() {
     setActionError(null);
     setNotice(null);
@@ -84,19 +99,34 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
     setDate(next);
   }
 
+  // Messages name the date, because the user may have moved on before the answer arrives.
+  function describe(template: string, seat: string, day: string) {
+    return formatMessage(template, {
+      seat,
+      date: new Intl.DateTimeFormat(
+        languageFromDocument() === "vi" ? "vi-VN" : "en-US",
+        { dateStyle: "medium" },
+      ).format(new Date(`${day}T00:00:00`)),
+    });
+  }
+
   async function book(seat: MapSeat) {
     if (!map) return;
     clearMessages();
     setBusy(true);
     try {
       const result = await bookSeat(seat.id, map.date, copy.bookFailed);
-      setLoaded({ key, map: result.map });
-      if (result.conflict) setActionError(copy.conflict);
-      else setNotice(formatMessage(copy.booked, { seat: seat.label }));
+      // Leave the map alone when another date or floor has been loaded since.
+      setLoaded((current) =>
+        current?.key === key ? { key, map: result.map } : current,
+      );
+      if (result.conflict)
+        setActionError(describe(copy.conflict, seat.label, map.date));
+      else setNotice(describe(copy.booked, seat.label, map.date));
     } catch (reason) {
       if (reason instanceof ApiError) setReload((count) => count + 1);
       else userFacingError(reason, copy.bookFailed);
-      setActionError(copy.bookFailed);
+      setActionError(describe(copy.bookFailed, seat.label, map.date));
     } finally {
       setBusy(false);
     }
@@ -107,11 +137,13 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
     setBusy(true);
     try {
       await releaseSeat(booking.id, copy.releaseFailed);
-      setNotice(formatMessage(copy.released, { seat: booking.seat_label }));
+      setNotice(describe(copy.released, booking.seat_label, booking.date));
     } catch (reason) {
       if (!(reason instanceof ApiError))
         userFacingError(reason, copy.releaseFailed);
-      setActionError(copy.releaseFailed);
+      setActionError(
+        describe(copy.releaseFailed, booking.seat_label, booking.date),
+      );
     } finally {
       setReload((count) => count + 1);
       setBusy(false);
@@ -124,7 +156,7 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
   const bookButton = (seat: MapSeat) =>
     seat.is_taken || !canBook ? null : (
       <button
-        className="btn btn-primary min-h-11"
+        className="btn btn-primary h-auto min-h-11 max-w-full"
         disabled={busy}
         onClick={() => void book(seat)}
         type="button"
@@ -136,7 +168,7 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
     );
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 wrap-anywhere">
       <header>
         <p className="text-primary font-semibold">{copy.eyebrow}</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight">{copy.title}</h1>
@@ -148,16 +180,19 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
           <span className="fieldset-legend">{copy.date}</span>
           <input
             className="input w-full"
-            max={loaded?.map.last_date}
-            min={loaded?.map.first_date}
-            onChange={(event) => {
-              if (event.target.value) changeDate(event.target.value);
+            onBlur={(event) => {
+              event.target.value = shownDate;
             }}
+            onChange={(event) => {
+              const next = event.target.value;
+              // Typing a year passes through 0002, 0020 and 0202.
+              if (next >= "1000") changeDate(next);
+            }}
+            ref={dateRef}
             type="date"
-            value={date ?? loaded?.map.date ?? ""}
           />
         </label>
-        {map && map.floors.length > 1 ? (
+        {floors.length > 1 ? (
           <label className="fieldset">
             <span className="fieldset-legend">{copy.floor}</span>
             <select
@@ -166,9 +201,9 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
                 clearMessages();
                 setFloorId(Number(event.target.value));
               }}
-              value={map.floor?.id}
+              value={map ? map.floor?.id : (floorId ?? loaded?.map.floor?.id)}
             >
-              {map.floors.map((floor) => (
+              {floors.map((floor) => (
                 <option key={floor.id} value={floor.id}>
                   {`${floor.name} (${floor.base_location})`}
                 </option>
@@ -230,7 +265,7 @@ export function SeatPicker({ initialDate }: { initialDate: string | null }) {
               </p>
               {map.my_booking && !map.is_past ? (
                 <button
-                  className="btn min-h-11"
+                  className="btn h-auto min-h-11 max-w-full"
                   disabled={busy}
                   onClick={() => {
                     if (map.my_booking) void release(map.my_booking);

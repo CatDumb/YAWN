@@ -4,7 +4,11 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 const mailDirectory = path.resolve(__dirname, "../../backend/.e2e/mail");
-const phone = { viewport: { height: 812, width: 375 }, hasTouch: true };
+const phone = {
+  hasTouch: true,
+  locale: "en-US",
+  viewport: { height: 812, width: 375 },
+};
 
 async function latestOtp(email: string) {
   for (const message of await readdir(mailDirectory).catch(() => [])) {
@@ -103,7 +107,24 @@ test("HR sets up seats and two employees book different ones", async ({
   expect(box?.height).toBeGreaterThanOrEqual(44);
   await target.tap();
   await one.getByRole("button", { name: "Book seat A1" }).tap();
-  await expect(one.getByText("Seat A1 is yours on this date.")).toBeVisible();
+  await expect(
+    one.getByText("Seat A1 is yours on Jul 29, 2026."),
+  ).toBeVisible();
+
+  // The day equals the month, because browsers differ in which comes first.
+  // Type a date key by key. Half-typed values must not be replaced by the old date.
+  const date = one.getByLabel("Date");
+  await date.focus();
+  await one.keyboard.type("08082026", { delay: 50 });
+  await expect(date).toHaveValue("2026-08-08");
+  await expect(date).toBeFocused();
+  await expect(one.getByText("You have no seat on this date.")).toBeVisible();
+  await one.keyboard.press("Shift+Tab");
+  await date.focus();
+  await one.keyboard.press("Backspace");
+  await expect(date).toHaveValue("");
+  await date.blur();
+  await expect(date).toHaveValue("2026-08-08");
 
   const two = await (await browser.newContext(phone)).newPage();
   await signIn(two, "e2e.seat-two@example.com");
@@ -116,7 +137,9 @@ test("HR sets up seats and two employees book different ones", async ({
   await two.getByRole("button", { name: "List" }).tap();
   await expectNoSidewaysPageScroll(two);
   await two.getByRole("button", { name: "Book seat A2" }).tap();
-  await expect(two.getByText("Seat A2 is yours on this date.")).toBeVisible();
+  await expect(
+    two.getByText("Seat A2 is yours on Jul 29, 2026."),
+  ).toBeVisible();
 
   await two.goto("/work-in-office/new");
   await expect(
@@ -131,6 +154,45 @@ test("HR sets up seats and two employees book different ones", async ({
     "will be released: 1.",
   );
   await expectPlanImageLoaded(page);
+  await page.getByRole("button", { exact: true, name: "Cancel" }).click();
   await page.setViewportSize(phone.viewport);
   await expectNoSidewaysPageScroll(page);
+
+  // Long names and the longer Vietnamese labels must fit on a phone.
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "yawn.preferences",
+      JSON.stringify({ language: "vi", theme: "system" }),
+    ),
+  );
+  await page.reload();
+  for (const name of [
+    "Tầng 12 - Khu vực Kỹ thuật và Sản phẩm của văn phòng chính",
+    "W".repeat(100),
+  ]) {
+    await page.getByRole("button", { name: "Tầng mới" }).click();
+    await page.getByLabel("Tên tầng").fill(name);
+    await page.getByRole("button", { name: "Tạo tầng" }).click();
+    await expect(page.getByText("Đã lưu tầng.")).toBeVisible();
+    await expect(page.getByLabel("Tên tầng")).toHaveValue(name);
+    await page
+      .getByRole("button", { exact: true, name: "Ngừng sử dụng tầng" })
+      .click();
+    const button = page.getByRole("button", { name: "Xác nhận ngừng sử dụng" });
+    await expect(button).toBeVisible();
+    expect(
+      await button.evaluate(
+        (element) =>
+          element.scrollHeight <= element.clientHeight &&
+          element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+    await expectNoSidewaysPageScroll(page);
+  }
+  await two.goto("/seats");
+  await two
+    .getByRole("combobox", { name: "Floor" })
+    .selectOption({ label: `${"W".repeat(100)} (E2E Office)` });
+  await expect(two.getByText("This floor has no seats yet.")).toBeVisible();
+  await expectNoSidewaysPageScroll(two);
 });

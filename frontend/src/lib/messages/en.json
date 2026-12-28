@@ -503,11 +503,11 @@
     "book": "Book seat {seat}",
     "moveHere": "Move to seat {seat}",
     "release": "Release seat {seat}",
-    "booked": "Seat {seat} is yours on this date.",
-    "released": "Seat {seat} is released.",
-    "conflict": "That seat was just taken or is no longer available. The seats shown are up to date; choose another one.",
-    "bookFailed": "Unable to book this seat. Try again.",
-    "releaseFailed": "Unable to release this seat. Try again.",
+    "booked": "Seat {seat} is yours on {date}.",
+    "released": "Seat {seat} on {date} is released.",
+    "conflict": "Seat {seat} on {date} was just taken or is no longer available. The seats shown are up to date.",
+    "bookFailed": "Unable to book seat {seat} on {date}. Try again.",
+    "releaseFailed": "Unable to release seat {seat} on {date}. Try again.",
     "seat": "Seat",
     "status": "Status",
     "action": "Action",
@@ -568,6 +568,8 @@
     "retiredDone": "Retired.",
     "restoredDone": "Restored.",
     "changed": "This changed in the meantime. The latest state is loaded; check it and try again.",
-    "saveFailed": "Unable to save. Try again."
+    "saveFailed": "Unable to save. Try again.",
+    "staleValues": "Someone else changed these values. Latest: {values}. Your typing is kept but cannot be saved over them.",
+    "loadLatest": "Discard my typing and load the latest"
   }
 }

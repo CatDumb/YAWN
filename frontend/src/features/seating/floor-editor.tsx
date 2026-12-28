@@ -22,9 +22,12 @@ import {
 import { PlanCanvas } from "./plan-canvas";
 
 type Confirmation = { kind: "floor" | "plan" } | { kind: "seat"; id: number };
-type SeatDraft = SeatValues & { id: number | null };
+/** `base` is the seat as it was when editing started. Null adds a new seat. */
+type SeatDraft = SeatValues & { base: EditorSeat | null };
+/** The order stays text, so that the field can be empty while typing. */
+type FloorDraft = Omit<FloorValues, "sort_order"> & { sort_order: string };
 
-const emptyDraft: SeatDraft = { id: null, label: "", x: "", y: "" };
+const emptyDraft: SeatDraft = { base: null, label: "", x: "", y: "" };
 
 function floorValues(floor: EditorFloor): FloorValues {
   return {
@@ -38,6 +41,51 @@ function seatValues(seat: EditorSeat): SeatValues {
   return { label: seat.label, x: seat.x, y: seat.y };
 }
 
+function sameFloor(a: FloorValues | FloorDraft, b: FloorValues) {
+  return (
+    a.name === b.name &&
+    a.base_location_id === b.base_location_id &&
+    Number(a.sort_order) === b.sort_order
+  );
+}
+
+function sameSeat(a: SeatValues, b: SeatValues) {
+  return (
+    a.label === b.label &&
+    Number(a.x) === Number(b.x) &&
+    Number(a.y) === Number(b.y)
+  );
+}
+
+// Stable, so React calls it on mount only and later renders do not take focus back.
+function focusOnMount(element: HTMLElement | null) {
+  element?.focus();
+}
+
+function StaleValues({
+  onLoadLatest,
+  values,
+}: {
+  onLoadLatest: () => void;
+  values: string;
+}) {
+  const copy = messagesFor().seating;
+  return (
+    <div className="alert alert-warning flex flex-wrap" role="alert">
+      <span className="min-w-0">
+        {formatMessage(copy.staleValues, { values })}
+      </span>
+      <button
+        className="btn h-auto min-h-10 max-w-full"
+        onClick={onLoadLatest}
+        type="button"
+      >
+        {copy.loadLatest}
+      </button>
+    </div>
+  );
+}
+
 function FloorForm({
   busy,
   editor,
@@ -47,28 +95,54 @@ function FloorForm({
   busy: boolean;
   editor: SeatingEditor;
   floor: EditorFloor | null;
-  onSave: (values: FloorValues) => void;
+  onSave: (values: FloorValues, version: number) => unknown;
 }) {
   const copy = messagesFor().seating;
-  const [values, setValues] = useState<FloorValues>(
-    floor
-      ? floorValues(floor)
-      : {
-          name: "",
-          base_location_id: editor.base_locations[0]?.id ?? 0,
-          sort_order: editor.floors.length,
-        },
-  );
+  // Null until the user types, so an untouched form always shows the latest values.
+  const [edit, setEdit] = useState<{
+    base: EditorFloor | null;
+    values: FloorDraft;
+  } | null>(null);
+  const values: FloorDraft = edit?.values ?? {
+    name: floor?.name ?? "",
+    base_location_id:
+      floor?.base_location_id ?? editor.base_locations[0]?.id ?? 0,
+    sort_order: String(floor?.sort_order ?? editor.floors.length),
+  };
+  const base = edit?.base ?? floor;
+  const stale =
+    base !== null &&
+    floor !== null &&
+    !sameFloor(base, floor) &&
+    !sameFloor(values, floor);
+  const setValues = (next: FloorDraft) => setEdit({ base, values: next });
+
+  async function save() {
+    // When stale, the old version makes the server refuse to undo the other change.
+    const version = (stale ? base : floor)?.version ?? 0;
+    const saved = await onSave(
+      { ...values, sort_order: Number(values.sort_order) },
+      version,
+    );
+    if (saved) setEdit((current) => (current === edit ? null : current));
+  }
+
   return (
     <form
       className="card bg-base-200 shadow-sm"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(values);
+        void save();
       }}
     >
       <div className="card-body">
         <h2 className="card-title">{copy.floorDetails}</h2>
+        {stale ? (
+          <StaleValues
+            onLoadLatest={() => setEdit(null)}
+            values={`${floor.name} / ${floor.base_location} / ${floor.sort_order}`}
+          />
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="fieldset">
             <span className="fieldset-legend">{copy.floorName}</span>
@@ -108,7 +182,7 @@ function FloorForm({
               max={1000}
               min={0}
               onChange={(event) =>
-                setValues({ ...values, sort_order: Number(event.target.value) })
+                setValues({ ...values, sort_order: event.target.value })
               }
               required
               type="number"
@@ -159,7 +233,7 @@ export function FloorEditor() {
     };
   }, [load]);
 
-  /** Runs one change, then reloads. After a conflict the typed values stay in the form. */
+  /** Runs one change, then reloads. Returns whether the change was saved. */
   async function run(action: () => unknown, success: string, invalid: string) {
     setBusy(true);
     setError(null);
@@ -169,6 +243,7 @@ export function FloorEditor() {
       setConfirmation(null);
       setNotice(success);
       await load();
+      return true;
     } catch (reason) {
       const status = reason instanceof ApiError ? reason.status : null;
       if (status === 409 || status === 404) {
@@ -178,6 +253,7 @@ export function FloorEditor() {
         setError(
           status === 400 ? invalid : userFacingError(reason, copy.saveFailed),
         );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -231,6 +307,12 @@ export function FloorEditor() {
       : (editor?.floors.find((item) => item.id === floorId) ??
         editor?.floors[0] ??
         null);
+  const draftSeat = floor?.seats.find((seat) => seat.id === draft.base?.id);
+  const draftStale =
+    draft.base !== null &&
+    draftSeat !== undefined &&
+    !sameSeat(draft.base, draftSeat) &&
+    !sameSeat(draft, draftSeat);
   const confirmedSeat =
     confirmation?.kind === "seat"
       ? floor?.seats.find((seat) => seat.id === confirmation.id)
@@ -276,18 +358,23 @@ export function FloorEditor() {
   }
 
   function saveSeat(target: EditorFloor) {
-    const { id, ...values } = draft;
-    const seat = target.seats.find((item) => item.id === id);
+    const { label, x, y } = draft;
+    const values = { label, x, y };
     void run(
       async () => {
-        if (seat)
+        if (draft.base && draftSeat)
           await updateSeat(
-            seat.id,
-            { ...values, is_active: seat.is_active, version: seat.version },
+            draftSeat.id,
+            {
+              ...values,
+              is_active: draftSeat.is_active,
+              // When stale, the old version makes the server refuse to undo the other change.
+              version: (draftStale ? draft.base : draftSeat).version,
+            },
             copy.saveFailed,
           );
         else await createSeat(target.id, values, copy.saveFailed);
-        setDraft(emptyDraft);
+        setDraft((current) => (current === draft ? emptyDraft : current));
       },
       copy.seatSaved,
       copy.seatInvalid,
@@ -308,12 +395,13 @@ export function FloorEditor() {
   const confirmationPanel = (target: EditorFloor) => (
     <div
       aria-labelledby="seating-confirm-title"
-      className="alert alert-warning flex-wrap"
-      ref={(element) => element?.focus()}
+      className="alert alert-warning flex flex-wrap"
+      key={confirmedSeat?.id ?? confirmation?.kind}
+      ref={focusOnMount}
       role="alertdialog"
       tabIndex={-1}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <h3 className="font-semibold" id="seating-confirm-title">
           {confirmation?.kind === "plan"
             ? copy.confirmRemovePlan
@@ -330,7 +418,7 @@ export function FloorEditor() {
         </p>
       </div>
       <button
-        className="btn btn-error"
+        className="btn btn-error h-auto min-h-10 max-w-full"
         disabled={busy}
         onClick={() => confirm(target)}
         type="button"
@@ -351,7 +439,7 @@ export function FloorEditor() {
   );
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 wrap-anywhere">
       <header>
         <p className="text-primary font-semibold">{copy.setupEyebrow}</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight">
@@ -373,7 +461,8 @@ export function FloorEditor() {
             {editor.floors.map((item) => (
               <button
                 aria-pressed={item.id === floor?.id}
-                className={`btn ${item.id === floor?.id ? "btn-neutral" : ""}`}
+                className={`btn h-auto min-h-10 max-w-full ${item.id === floor?.id ? "btn-neutral" : ""}`}
+                disabled={busy}
                 key={item.id}
                 onClick={() => open(item.id)}
                 type="button"
@@ -387,6 +476,7 @@ export function FloorEditor() {
             <button
               aria-pressed={!floor}
               className={`btn ${floor ? "" : "btn-neutral"}`}
+              disabled={busy}
               onClick={() => open("new")}
               type="button"
             >
@@ -399,8 +489,8 @@ export function FloorEditor() {
             editor={editor}
             floor={floor}
             key={floor?.id ?? "new"}
-            onSave={(values) =>
-              void run(
+            onSave={(values, version) =>
+              run(
                 async () => {
                   if (floor)
                     await updateFloor(
@@ -408,7 +498,7 @@ export function FloorEditor() {
                       {
                         ...values,
                         is_active: floor.is_active,
-                        version: floor.version,
+                        version,
                       },
                       copy.saveFailed,
                     );
@@ -490,12 +580,12 @@ export function FloorEditor() {
                   aria-label={formatMessage(copy.editSeat, {
                     seat: seat.label,
                   })}
-                  aria-pressed={seat.id === draft.id}
+                  aria-pressed={seat.id === draft.base?.id}
                   className={`btn absolute h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 px-2 ${
-                    seat.id === draft.id ? "btn-primary" : "bg-base-100"
+                    seat.id === draft.base?.id ? "btn-primary" : "bg-base-100"
                   }`}
                   key={seat.id}
-                  onClick={() => setDraft({ id: seat.id, ...seatValues(seat) })}
+                  onClick={() => setDraft({ base: seat, ...seatValues(seat) })}
                   style={{ left: `${seat.x}%`, top: `${seat.y}%` }}
                   type="button"
                 >
@@ -521,14 +611,22 @@ export function FloorEditor() {
           >
             <div className="card-body">
               <h3 className="card-title">
-                {draft.id === null
+                {draft.base === null
                   ? copy.addSeat
                   : formatMessage(copy.editSeat, {
                       seat:
-                        floor.seats.find((seat) => seat.id === draft.id)
+                        floor.seats.find((seat) => seat.id === draft.base?.id)
                           ?.label ?? "",
                     })}
               </h3>
+              {draftStale ? (
+                <StaleValues
+                  onLoadLatest={() =>
+                    setDraft({ base: draftSeat, ...seatValues(draftSeat) })
+                  }
+                  values={`${draftSeat.label} / ${draftSeat.x} / ${draftSeat.y}`}
+                />
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="fieldset">
                   <span className="fieldset-legend">{copy.seatLabel}</span>
@@ -568,9 +666,9 @@ export function FloorEditor() {
                   disabled={busy}
                   type="submit"
                 >
-                  {draft.id === null ? copy.addSeat : copy.saveSeat}
+                  {draft.base === null ? copy.addSeat : copy.saveSeat}
                 </button>
-                {draft.id === null ? null : (
+                {draft.base === null ? null : (
                   <button
                     className="btn"
                     onClick={() => setDraft(emptyDraft)}
@@ -610,7 +708,7 @@ export function FloorEditor() {
                           })}
                           className="btn min-h-11"
                           onClick={() =>
-                            setDraft({ id: seat.id, ...seatValues(seat) })
+                            setDraft({ base: seat, ...seatValues(seat) })
                           }
                           type="button"
                         >

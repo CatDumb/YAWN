@@ -34,7 +34,7 @@ export function HeldSeat({ date }: { date: string }) {
   }, [copy, date]);
 
   return (
-    <p className="text-base-content/70 text-sm">
+    <p className="text-base-content/70 text-sm wrap-anywhere">
       {result?.date === date ? result.text : copy.loading}{" "}
       <Link className="link" href={`/seats?date=${date}`}>
         {copy.openSeats}
