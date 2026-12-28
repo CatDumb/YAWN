@@ -87,6 +87,29 @@ def bootstrap() -> None:
             user=User.objects.create_user(email=email, first_name=first_name, last_name="Seat"),
         )
 
+    # endorsements.spec.ts has its own people, so the other journeys keep an empty queue.
+    tagger, _, approver = (
+        CompanyMembership.objects.create(
+            company=company,
+            role=role,
+            user=User.objects.create_user(
+                email=f"e2e.{first_name.lower()}@example.com",
+                first_name=first_name,
+                last_name=last_name,
+            ),
+        )
+        for first_name, last_name, role in (
+            ("Tara", "Tagger", CompanyMembership.Role.EMPLOYEE),
+            ("Cora", "Colleague", CompanyMembership.Role.EMPLOYEE),
+            ("Mona", "Approver", CompanyMembership.Role.MANAGER),
+        )
+    )
+    ManagerAssignment.objects.create(
+        employee=tagger,
+        manager=approver,
+        effective_from=date(2026, 7, 29),
+    )
+
 
 if __name__ == "__main__":
     bootstrap()

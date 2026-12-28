@@ -23,6 +23,7 @@ Paths are under `frontend/src/`.
   condition for a role. Hiding a link is not access control; the API must check too.
 - `lucide-react` provides icons. Mark them `aria-hidden="true"`.
 - Window events: dispatch `yawn:approvals` after an approval change to refresh the badge.
+  `yawn:endorsements` does the same after an endorsement answer.
   `yawn:preferences` announces a language or theme change; read it with `useLanguage` or `useTheme`.
   `apiFetch` sends `yawn:session-check` on `401` or `403`; the shell then asks `/users/me/` and redirects only if
   the session is gone, because a role denial also returns `403`.
@@ -60,7 +61,8 @@ Paths are under `frontend/src/`.
 - `npm run i18n:check` (`frontend/scripts/check-i18n.mjs`) fails when keys or parameters differ, or
   when it finds hard-coded text. The text scan covers only the folders in `phase3Roots`:
   `app/(authenticated)`, `app/global-error.tsx`, `features/app-shell`, `features/auth`,
-  `features/planner` and `features/work-in-office`. Add new feature folders to
+  `features/endorsements`, `features/planner`, `features/seating` and `features/work-in-office`. Add new
+  feature folders to
   that list.
 - The scan is a pattern match. It can flag a class string with spaces that is not directly in
   `className`. `collapsedTooltipClass` in `app-shell.tsx` joins an array to avoid this.

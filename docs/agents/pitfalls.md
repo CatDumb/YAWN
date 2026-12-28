@@ -81,7 +81,7 @@ The code is right in each row.
 | `phase_3_docs/overall.md` sections 4 and 9 | `/approvals` is for managers only. | HR also uses it, for claim ownership. |
 | `phase_3_docs/overall.md` section 18 | HR reads the audit trail in Django Admin. | `AuditEvent` is not registered there. |
 | `phase_3_docs/overall.md` section 20 | `/reports/ratio/`, `/reports/ratio/export/`, `/intentions/`. | `/reports/`, `/reports/csv/`, `/planner/`. |
-| `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs` and the API. | They do not. |
+| `backend/README.md` layout, `TECHSTACK.md` | Endorsements exist in `apps/work_logs`. | They are in `apps/endorsements`. |
 | `ROADMAP.md` Phase 8 | Languages and theme switch are future work. | Built in Phase 3. |
 | `docs/testing.md` | `scripts/check.ps1` is the full local gate. | It skips `i18n:check` and end-to-end tests. |
 | `docs/testing.md`, `TECHSTACK.md` | Vitest covers frontend utilities. | It also covers pages and components. |

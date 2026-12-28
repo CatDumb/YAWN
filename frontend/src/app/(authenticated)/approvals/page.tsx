@@ -7,6 +7,7 @@ import {
   auditActionLabel,
   auditStateLabel,
 } from "@/features/work-in-office/audit-labels";
+import { EndorsementSummary } from "@/features/endorsements/endorsement-summary";
 import { apiFetch } from "@/lib/api";
 import { responseDetail } from "@/lib/errors";
 import { formatMessage, languageFromDocument, messagesFor } from "@/lib/i18n";
@@ -621,6 +622,7 @@ export default function ApprovalsPage() {
                             </button>
                           </div>
                         )}
+                        <EndorsementSummary claimId={claim.id} />
                         {timelineClaim === claim.id ? (
                           <div
                             className="border-base-300 min-w-64 border-t pt-3"

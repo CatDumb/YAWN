@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Settings,
   ShieldCheck,
+  UserCheck,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import {
 } from "../../lib/preferences";
 import { currentUser, logout, responseDetail } from "../auth/api";
 import type { CurrentUser } from "../auth/contracts";
+import { useEndorsementCount } from "../endorsements/use-endorsement-count";
 
 const navigationStorageKey = "yawn.navigation-collapsed";
 const navigationChangeEvent = "yawn:navigation-change";
@@ -83,6 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [veiled, setVeiled] = useState(false);
   const veiledRef = useRef(false);
   const [approvalCount, setApprovalCount] = useState(0);
+  const endorsementCount = useEndorsementCount(Boolean(user));
   const navigationToggleRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDetailsElement>(null);
   const isCollapsed = useSyncExternalStore(
@@ -381,6 +384,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <ul className="menu w-full gap-1">
                 {routes.map((item) => renderNavigationItem(item))}
+                {renderNavigationItem(
+                  {
+                    href: "/endorsements",
+                    icon: UserCheck,
+                    label: copy.endorsements.navigation,
+                  },
+                  endorsementCount ? (
+                    <span
+                      className={`badge badge-primary badge-sm ${
+                        isCollapsed
+                          ? "lg:badge-xs absolute -top-1 -right-1"
+                          : "ml-auto"
+                      }`}
+                    >
+                      {endorsementCount > 99 ? "99+" : endorsementCount}
+                    </span>
+                  ) : undefined,
+                  endorsementCount
+                    ? formatMessage(copy.endorsements.navigationPending, {
+                        count: endorsementCount,
+                      })
+                    : undefined,
+                )}
                 {canApprove
                   ? renderNavigationItem(
                       {

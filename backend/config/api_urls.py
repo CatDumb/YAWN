@@ -16,4 +16,5 @@ urlpatterns = [
     path("v1/", include("apps.accounts.urls")),
     path("v1/", include("apps.work_logs.urls")),
     path("v1/", include("apps.seating.urls")),
+    path("v1/", include("apps.endorsements.urls")),
 ]

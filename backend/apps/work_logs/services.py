@@ -412,6 +412,9 @@ def save_record(
     actor=None,
     override_reason=None,
 ):
+    # apps.endorsements imports this module.
+    from apps.endorsements.services import clear_tags
+
     employee_id = employee.pk
     company_id = employee.company_id
     user_id = employee.user_id
@@ -472,6 +475,7 @@ def save_record(
         if not record or record.review_state != WorkInOfficeRecord.ReviewState.DRAFT:
             raise ValidationError("Only drafts can be deleted.")
         audit_record(actor=actor, event_type="work_logs.record_draft_deleted", record=record)
+        clear_tags(record=record, actor=actor, cause="draft_deleted")
         record.delete()
         return None
     correction = record and record.review_state == WorkInOfficeRecord.ReviewState.REJECTED
@@ -553,6 +557,8 @@ def save_record(
     record.version = (record.version or 0) + (1 if record.pk else 0)
     record.full_clean()
     record.save()
+    if location_choice != WorkInOfficeRecord.LocationChoice.IN_OFFICE:
+        clear_tags(record=record, actor=actor, cause="not_in_office")
     event = (
         "work_logs.record_self_approved"
         if record.approval_method == WorkInOfficeRecord.ApprovalMethod.SELF_APPROVED

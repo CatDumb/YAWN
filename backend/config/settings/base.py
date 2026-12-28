@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "apps.work_logs",
     "apps.audit",
     "apps.seating",
+    "apps.endorsements",
 ]
 
 MIDDLEWARE = [

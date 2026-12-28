@@ -174,6 +174,25 @@ cover 3 to 4 days and leave a gap of 2.00.
 - Colleagues get full names only, for today and later. Past days show only the caller's own seat.
 - Seats never read or change WIO records, planner data, credit or ratios.
 
+## Endorsements
+
+`apps/endorsements`. One `Endorsement` per record and colleague, state `requested`, `endorsed` or
+`withdrawn`. All writes are in `services.py` and take the `lock_wio_period` lock first.
+
+- The owner tags up to 5 active colleagues on an in-office record in `draft`, `rejected`, `pending` or
+  `pending_assignment`, and may remove a tag only while it is `requested`.
+- The colleague may set `endorsed` or `withdrawn` at any time until the period stops accepting changes.
+  `withdrawn` straight from `requested` is a decline; the UI labels it so from the history.
+- `visible_requests` is the colleague's privacy boundary: no drafts, in-office only.
+  `EndorsementRequestSerializer` is everything they see: owner name, work date, "In office", their own
+  answer. The record's review state never shows.
+- `save_record` calls `clear_tags` when a draft is deleted or a record is saved as anything but
+  in-office. Any new path that does either must call it too.
+- Tags stay when a claim is approved, rejected, expired or reassigned, and when the owner or the
+  colleague is deactivated. The current approval owner reads them; HR has no view.
+- Colleague search never returns an email address. People who share a name also get their base
+  location, and only if that ties, the last letters of the part before "@".
+
 ## Audit events
 
 `AuditEvent` in `apps/audit/models.py` has `actor`, `event_type`, `target_type`, `target_id` and
@@ -211,6 +230,9 @@ Written by current code:
 - Seating: `seating.seat_booked`, `seating.booking_moved`, `seating.booking_released` (with `cause`),
   `seating.floor_created`, `seating.floor_updated`, `seating.floor_retired`, `seating.floor_restored`, the same
   four for `seating.seat_*`, `seating.floor_plan_saved`, `seating.floor_plan_removed`
+- Endorsements: `endorsements.requested`, `endorsements.endorsed`, `endorsements.withdrawn`,
+  `endorsements.removed` (with `cause`). Their target is `endorsements.Endorsement`, not the record, so
+  they never appear in a record timeline. The endorsement API returns only state and time from them.
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
 
 Legacy or migration only: `work_logs.self_approval_undone`,
