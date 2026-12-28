@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from apps.common.text import fold_text
 from apps.endorsements.models import Endorsement
 
 
@@ -7,8 +8,9 @@ class ColleagueQuerySerializer(serializers.Serializer):
     q = serializers.CharField(max_length=100)
 
     def validate_q(self, value):
-        # Measured per word, or "a a" would search for one letter.
-        if max(map(len, value.split())) < 2:
+        # Measured per word, or "a a" would search for one letter; and folded, because accents
+        # are ignored and may be characters of their own.
+        if max(map(len, fold_text(value).split()), default=0) < 2:
             raise serializers.ValidationError("Enter at least 2 characters.")
         return value
 

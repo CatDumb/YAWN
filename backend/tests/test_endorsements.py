@@ -546,7 +546,15 @@ def test_search_is_scoped_capped_and_hides_email(team):
     assert len(search(team.owner, "Many").json()) == 10
 
 
-@pytest.mark.parametrize("query", ["", "c", " c ", "c o", "a a a", "co\x00"])
+@pytest.mark.parametrize("query", ["nguyen", "NGUYỄN", "dang nguyen", "Đặng", "ng\u0302uyen"])
+def test_search_ignores_accents_and_case(team, query):
+    member(team.company, "vn@example.com", "Nguyễn Thị", "Đặng")
+    assert [row["name"] for row in search(team.owner, query).json()] == ["Nguyễn Thị Đặng"]
+
+
+@pytest.mark.parametrize(
+    "query", ["", "c", " c ", "c o", "a a a", "co\x00", "c\u0301", "\u0301\u0302"]
+)
 def test_search_needs_two_characters_in_a_word(team, query):
     assert search(team.owner, query).status_code == 400
 

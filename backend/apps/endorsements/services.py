@@ -1,12 +1,14 @@
 from collections import Counter
+from itertools import islice
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Value
-from django.db.models.functions import Concat, Lower
+from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Lower
 
 from apps.accounts.models import CompanyMembership
 from apps.audit.models import AuditEvent
+from apps.common.text import fold_text
 from apps.endorsements.models import Endorsement
 from apps.work_logs.approvals import _locked_actor_scope, _owned_claims
 from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
@@ -69,17 +71,17 @@ def active_colleagues(member):
 
 def search_colleagues(member, query):
     """Match every word of the query against names. Never match or return an email address."""
-    people = active_colleagues(member).annotate(
-        full_name=Concat("user__first_name", Value(" "), "user__last_name")
+    words = fold_text(query).split()
+    colleagues = active_colleagues(member).order_by(
+        Lower("user__first_name"), Lower("user__last_name"), "pk"
     )
-    for word in query.split():
-        people = people.filter(full_name__icontains=word)
+    matches = (
+        person
+        for person in colleagues
+        if all(word in fold_text(person.user.get_full_name()) for word in words)
+    )
     # One extra row shows whether the last result shares its name with a hidden one.
-    people = list(
-        people.order_by(Lower("user__first_name"), Lower("user__last_name"), "pk")[
-            : SEARCH_LIMIT + 1
-        ]
-    )
+    people = list(islice(matches, SEARCH_LIMIT + 1))
 
     def name_key(person):
         return person.user.get_full_name().casefold()

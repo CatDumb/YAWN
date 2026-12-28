@@ -249,6 +249,9 @@ class DecisionHistoryFilterSerializer(ApprovalFilterSerializer):
 
 class DecisionHistoryItemSerializer(serializers.Serializer):
     id = serializers.IntegerField()
+    record_id = serializers.IntegerField(
+        allow_null=True, help_text="Null when the claim no longer belongs to this manager."
+    )
     employee_name = serializers.CharField()
     employee_email = serializers.EmailField()
     work_date = serializers.DateField()

@@ -1,6 +1,7 @@
 import logging
 import runpy
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from pythonjsonlogger.json import JsonFormatter
 
 from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
 from apps.audit.models import AuditEvent
@@ -191,6 +193,35 @@ def test_search_text_stays_out_of_logs(world, client, caplog):
     assert drop({}, None) == {}
 
 
+@pytest.mark.parametrize("url", [QUEUE, HISTORY])
+def test_failed_searches_stay_out_of_the_real_log_output(world, client, monkeypatch, url):
+    handler = next(
+        handler
+        for handler in logging.getLogger().handlers
+        if isinstance(handler.formatter, JsonFormatter)
+    )
+    output = StringIO()
+    monkeypatch.setattr(handler, "stream", output)
+
+    client.force_login(world.manager.user)
+    assert client.get(url, {"search": "SENTINEL", "page": 0}).status_code == 400
+    client.force_login(world.ada.user)
+    assert client.get(url, {"search": "SENTINEL"}).status_code == 403
+    client.force_login(world.manager.user)
+    client.raise_request_exception = False
+
+    def fail(*args, **kwargs):
+        raise OSError("down")
+
+    monkeypatch.setattr(approvals, "fold_text", fail)
+    assert client.get(url, {"search": "SENTINEL"}).status_code == 500
+
+    logged = output.getvalue()
+    for message in ("Bad Request", "Forbidden", "Internal Server Error"):
+        assert message in logged
+    assert "SENTINEL" not in logged
+
+
 # Batch approval
 
 
@@ -321,6 +352,7 @@ def test_history_keeps_decisions_after_undo_reversal_and_resubmission(world, cli
     ]
     assert history(client) == expected
     assert history(client, outcome="rejected") == [expected[1]]
+    assert {row["record_id"] for row in client.get(HISTORY).json()["results"]} == {record.pk}
     assert history(client, search="percy") == []
     assert history(client, end_date=str(world.today - timedelta(days=1))) == []
     assert history(client, reconciliation_only="true") == []
@@ -331,6 +363,8 @@ def test_history_keeps_decisions_after_undo_reversal_and_resubmission(world, cli
         approval_owner_snapshot={"membership_id": world.other.pk}
     )
     assert history(client) == expected
+    # Evidence and endorsements follow the current owner, so the claim is no longer linked.
+    assert {row["record_id"] for row in client.get(HISTORY).json()["results"]} == {None}
     client.force_login(world.other.user)
     assert history(client) == []
     decide(client, record, "approve")

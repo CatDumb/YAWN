@@ -101,6 +101,11 @@ class DecisionHistoryView(APIView):
             results.append(
                 {
                     "id": event.pk,
+                    "record_id": (
+                        record.pk
+                        if record.approval_owner_snapshot.get("membership_id") == manager.pk
+                        else None
+                    ),
                     "employee_name": _display_name(record.employee),
                     "employee_email": record.employee.user.email,
                     "work_date": record.work_date,
