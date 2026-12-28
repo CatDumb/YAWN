@@ -185,7 +185,7 @@ class ManagerAssignment(models.Model):
     @transaction.atomic
     def save(self, *args, **kwargs):
         if self.employee_id:
-            CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+            self._lock_employee()
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -242,9 +242,14 @@ class ManagerAssignment(models.Model):
         today = timezone.now().astimezone(ZoneInfo(self.employee.company.timezone)).date()
         return self.effective_from <= today
 
+    def _lock_employee(self):
+        # Company first, as in lock_wio_period, so Django Admin and the HR page cannot deadlock.
+        Company.objects.select_for_update().get(pk=self.employee.company_id)
+        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        CompanyMembership.objects.select_for_update().get(pk=self.employee_id)
+        self._lock_employee()
         if self.has_started:
             raise ValidationError("Started manager assignments cannot be deleted.")
         return super().delete(*args, **kwargs)

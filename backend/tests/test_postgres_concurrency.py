@@ -1,14 +1,16 @@
 """Two real transactions at once. SQLite ignores row locks, so these need PostgreSQL."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier, local
+from threading import Barrier, Event, local
 
 import pytest
 from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from apps.accounts.admin import ManagerAssignmentAdmin
 from apps.accounts.models import Company, CompanyMembership, ManagerAssignment, User
 from apps.audit.models import AuditEvent
 from apps.work_logs import approvals, assignments, lifecycle, services
@@ -193,6 +195,72 @@ def test_two_reassignments_at_once_keep_one_successor(monkeypatch, pair):
     assert current.effective_to == start - timedelta(days=1)
     successor = ManagerAssignment.objects.exclude(pk=current.pk).get()
     assert successor.manager == others[statuses.index(201)]
+
+
+def test_admin_and_hr_page_change_one_assignment_without_deadlock(monkeypatch, pair):
+    employee, manager = pair
+    company = employee.company
+    hr = CompanyMembership.objects.create(
+        user=User.objects.create_user(email="hr@example.com", is_staff=True),
+        company=company,
+        role="hr_admin",
+    )
+    other = CompanyMembership.objects.create(
+        user=User.objects.create_user(email="next@example.com"), company=company, role="manager"
+    )
+    current = ManagerAssignment.objects.get()
+    today = services.company_today(company)
+    admin_holds_employee, page_started = Event(), Event()
+    audit, lock_scope = ManagerAssignmentAdmin._audit, assignments._lock_scope
+
+    def slow_audit(*args, **kwargs):
+        admin_holds_employee.set()
+        assert page_started.wait(20)
+        time.sleep(0.5)  # Lets the page reach the first lock it cannot get.
+        return audit(*args, **kwargs)
+
+    def late_lock(**kwargs):
+        assert admin_holds_employee.wait(20)
+        page_started.set()
+        return lock_scope(**kwargs)
+
+    monkeypatch.setattr(ManagerAssignmentAdmin, "_audit", slow_audit)
+    monkeypatch.setattr(assignments, "_lock_scope", late_lock)
+
+    def send(url, body, **options):
+        client = Client()
+        client.force_login(hr.user)
+        try:
+            return client.post(url, body, **options).status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        in_admin = pool.submit(
+            send,
+            f"/admin/accounts/managerassignment/{current.pk}/change/",
+            {
+                "employee": employee.pk,
+                "manager": manager.pk,
+                "is_active": "on",
+                "effective_from": str(current.effective_from),
+                "effective_to": str(today + timedelta(days=30)),
+            },
+        )
+        on_page = pool.submit(
+            send,
+            "/api/v1/manager-assignments/",
+            {
+                "employee_membership_id": employee.pk,
+                "manager_membership_id": other.pk,
+                "effective_from": str(today + timedelta(days=3)),
+                "replaces": current.pk,
+            },
+            content_type="application/json",
+        )
+        assert (in_admin.result(timeout=60), on_page.result(timeout=60)) == (302, 201)
+    current.refresh_from_db()
+    assert current.effective_to == today + timedelta(days=2)
 
 
 def test_two_companies_advance_at_once_without_deadlock(monkeypatch, db):
