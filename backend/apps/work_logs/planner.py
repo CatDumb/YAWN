@@ -43,15 +43,17 @@ PLANNER_PURGE_EMAIL = {
 }
 
 
-def notify_planner_purge(period):
-    """Notify each affected user once, without exposing private intention content."""
-    notices = AuditEvent.objects.filter(
+def purge_notices(period):
+    return AuditEvent.objects.filter(
         event_type=PLANNER_PURGE_NOTICE_EVENT,
         target_type="work_logs.FiscalPeriod",
         target_id=str(period.pk),
     )
-    already_told = set(notices.values_list("metadata__membership_id", flat=True))
-    employees = (
+
+
+def employees_awaiting_purge_notice(period):
+    already_told = set(purge_notices(period).values_list("metadata__membership_id", flat=True))
+    return (
         CompanyMembership.objects.filter(
             company=period.company,
             intentions__date__range=(period.start_date, period.end_date),
@@ -61,9 +63,13 @@ def notify_planner_purge(period):
         .distinct()
         .order_by("pk")
     )
+
+
+def notify_planner_purge(period):
+    """Notify each affected user once, without exposing private intention content."""
     sent = 0
     failure = None
-    for employee in employees:
+    for employee in employees_awaiting_purge_notice(period):
         preference = UserPreference.objects.filter(user=employee.user).first()
         language = preference.language if preference else UserPreference.Language.ENGLISH
         copy = PLANNER_PURGE_EMAIL.get(

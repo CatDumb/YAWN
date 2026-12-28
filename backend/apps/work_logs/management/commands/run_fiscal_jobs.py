@@ -49,7 +49,8 @@ class Command(BaseCommand):
             else:
                 # Expiry and purge cannot be undone, and nobody was warned about this period.
                 self.stderr.write(
-                    f"Fiscal period {period.pk} was already past its cutoff. Review it, then run: "
+                    f"Fiscal period {period.pk} was already past its cutoff. Review it, then "
+                    "finalize it in Django Admin or run: "
                     f"python manage.py finalize_fiscal_period {period.pk}"
                 )
         if self.failures:

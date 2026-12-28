@@ -316,6 +316,125 @@ def test_expired_claim_can_be_restored_and_approved_after_reopen(world, client):
     assert report["approved_days"] == Decimal("1")
 
 
+def finalize_in_admin(client, *periods, **body):
+    return client.post(
+        reverse("admin:work_logs_fiscalperiod_changelist"),
+        {
+            "action": "finalize_period",
+            "_selected_action": [period.pk for period in periods],
+            **body,
+        },
+        follow=True,
+    )
+
+
+CONFIRM = {"apply": "1", "audit_reason": "Corrections are done"}
+
+
+def test_hr_finalizes_a_period_after_reading_the_consequences(world, client):
+    period = closed_period(world)
+    record = claim(world, past_weekday(40))
+    intention = plan(world.employee, past_weekday(40))
+    client.force_login(world.hr.user)
+
+    page = finalize_in_admin(client, period).content.decode()
+    assert "Pending claims that expire without credit: 1" in page
+    assert "Member ledgers that freeze: 3" in page
+    assert "deleted for good" in page
+    assert "not everyone with Planner data was sent the purge notice" in page
+    assert "PRIVATE_SENTINEL" not in page
+    for reason in ("", "<b>x</b>"):
+        finalize_in_admin(client, period, apply="1", audit_reason=reason)
+    period.refresh_from_db()
+    assert period.state == FiscalPeriod.State.RECONCILIATION
+
+    assert "is final." in finalize_in_admin(client, period, **CONFIRM).content.decode()
+
+    period.refresh_from_db()
+    record.refresh_from_db()
+    assert period.state == FiscalPeriod.State.FINAL
+    assert record.review_state == State.EXPIRED_PENDING
+    assert not WorkIntentionOccurrence.objects.filter(pk=intention.pk).exists()
+    assert FinalizedLedgerRevision.objects.filter(period=period).count() == 3
+    event = AuditEvent.objects.get(event_type="work_logs.period_finalized")
+    assert event.actor == world.hr.user
+    assert event.metadata == {"reason": "Corrections are done"}
+
+    assert "is already final." in finalize_in_admin(client, period, **CONFIRM).content.decode()
+    with pytest.raises(ValidationError, match="already final"):
+        run_finalization(period.pk, actor=world.hr.user, reason="Second click")
+    assert AuditEvent.objects.filter(event_type="work_logs.period_finalized").count() == 1
+
+
+def test_hr_finalizes_a_reopened_period_into_a_new_revision(world, client):
+    period, _ = finalized_and_reopened(world, past_weekday(40))
+    AuditEvent.objects.create(
+        event_type="work_logs.planner_purge_notified",
+        target_type="work_logs.FiscalPeriod",
+        target_id=str(period.pk),
+        metadata={"membership_id": world.employee.pk},
+    )
+    client.force_login(world.hr.user)
+
+    assert (
+        "The Planner purge notice was sent." in finalize_in_admin(client, period).content.decode()
+    )
+    finalize_in_admin(client, period, **CONFIRM)
+
+    period.refresh_from_db()
+    assert period.state == FiscalPeriod.State.FINAL
+    revisions = FinalizedLedgerRevision.objects.filter(employee=world.employee)
+    assert revisions.count() == 2
+
+
+def test_finalize_action_refuses_wrong_periods_and_people(world, client):
+    old = closed_period(world)
+    client.force_login(world.hr.user)
+    both = finalize_in_admin(client, old, world.period, **CONFIRM)
+    assert "Select one period to finalize." in both.content.decode()
+    early = finalize_in_admin(client, world.period, **CONFIRM)
+    assert "has not reached its cutoff." in early.content.decode()
+
+    other = Company.objects.create(name="Other", slug="other")
+    client.force_login(member(other, "other-hr", Role.HR_ADMIN, is_staff=True).user)
+    finalize_in_admin(client, old, **CONFIRM)
+    client.force_login(member(world.company, "staff", Role.MANAGER, is_staff=True).user)
+    assert finalize_in_admin(client, old, **CONFIRM).status_code == 403
+
+    old.refresh_from_db()
+    assert old.state == FiscalPeriod.State.RECONCILIATION
+    assert not FinalizedLedgerRevision.objects.exists()
+
+
+@pytest.mark.parametrize("unexpected", [False, True])
+def test_failed_admin_finalization_changes_nothing(world, client, monkeypatch, unexpected):
+    period = closed_period(world)
+    record = claim(world, past_weekday(40))
+    if unexpected:
+
+        def fail(period):
+            raise RuntimeError("PRIVATE_SENTINEL")
+
+        monkeypatch.setattr("apps.work_logs.finalization.purge_intentions_for_period", fail)
+        message = "An unexpected error occurred."
+    else:
+        ProjectStatusRule.objects.all().delete()
+        message = "No effective policy rule covers benched"
+    client.force_login(world.hr.user)
+
+    page = finalize_in_admin(client, period, **CONFIRM).content.decode()
+
+    assert "was not finalized and nothing changed" in page
+    assert message in page
+    assert "PRIVATE_SENTINEL" not in page
+    period.refresh_from_db()
+    record.refresh_from_db()
+    assert period.state == FiscalPeriod.State.RECONCILIATION
+    assert record.review_state == State.PENDING
+    assert not FinalizedLedgerRevision.objects.exists()
+    assert not period.finalization_steps.exists()
+
+
 def test_bulk_reversal_reports_a_record_that_changed(world, client, monkeypatch):
     record = claim(world, day(0), State.APPROVED, approval_method="manager_approved")
 

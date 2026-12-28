@@ -24,13 +24,16 @@ def _step_current(period: FiscalPeriod, checkpoint: FiscalFinalizationStep) -> b
 
 
 @transaction.atomic
-def run_finalization(period_id: int, *, automatic=False):
+def run_finalization(period_id: int, *, automatic=False, actor=None, reason=None):
+    """Close a period. A person closing it by hand passes ``actor`` and ``reason`` for the audit."""
     company_id = FiscalPeriod.objects.values_list("company_id", flat=True).get(pk=period_id)
     Company.objects.select_for_update().get(pk=company_id)
     period = FiscalPeriod.objects.select_for_update().get(pk=period_id)
     if period.company_id != company_id:
         raise RuntimeError("Fiscal period changed while acquiring its company lock.")
     if period.state == FiscalPeriod.State.FINAL:
+        if actor is not None:
+            raise ValidationError("This fiscal period is already final.")
         return period
     if automatic and period.reopened_at is not None:
         return period  # Reopened while the job waited for the lock: only a person closes it.
@@ -81,8 +84,10 @@ def run_finalization(period_id: int, *, automatic=False):
     period.state = FiscalPeriod.State.FINAL
     period.save(update_fields=["state", "updated_at"])
     AuditEvent.objects.create(
+        actor=actor,
         event_type="work_logs.period_finalized",
         target_type="work_logs.FiscalPeriod",
         target_id=str(period.pk),
+        metadata={"reason": reason} if reason else {},
     )
     return period
