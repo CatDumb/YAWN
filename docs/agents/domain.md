@@ -136,7 +136,8 @@ Endorsements, evidence and seats must not change any of these numbers.
 - The owner adds or removes images while the record is `draft` or `rejected`: at most 3 per record, 20
   uploads per hour (failed and removed ones count). The record `version` does not change.
 - Viewers: the owner; the manager in `approval_owner_snapshot`; HR of the company. Others get `404`. Anyone
-  but the owner sees an image only when it was stored before the last submission.
+  but the owner sees an image only when it was stored before the last submission, by the owner or by an HR
+  override, and never on a `not_required` record. A legal hold does not grant viewing.
 - The retention deadline is never stored. `with_purge_after` in `apps/evidence/models.py` derives it from
   the record's state and timestamps: 90 days after `approved_at`, `rejected_at` or expiry, 90 days after
   the last change to a draft, at once for `not_required`, and none while a decision is open.

@@ -1,13 +1,17 @@
 """Limits and holds under real concurrency. SQLite ignores row locks, so these need PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
+from time import sleep
 
 import pytest
 from django.db import connection, transaction
+from django.utils import timezone
 
 from apps.evidence import services
 from apps.evidence.models import EvidenceHold, EvidenceImage
+from apps.work_logs import finalization
+from apps.work_logs.models import FiscalPeriod, ProjectStatusRule
 from apps.work_logs.services import save_record
 from tests.test_evidence import DAY, World, files, move_clock, photo, upload_url
 
@@ -114,6 +118,84 @@ def test_hold_and_two_purges_at_once_never_half_delete(world, settings, attempt)
     assert EvidenceHold.objects.count() == 1
     assert len(files()) == EvidenceImage.objects.live().count()
     assert EvidenceImage.objects.filter(deleted_at__isnull=True).count() == len(files())
+
+
+def wait_for_blocked_connection():
+    """Return once another connection waits for a lock."""
+    for _ in range(200):
+        with connection.cursor() as cursor:
+            # Inside a transaction PostgreSQL would otherwise repeat its first answer.
+            cursor.execute("SELECT pg_stat_clear_snapshot()")
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if cursor.fetchone()[0]:
+                return
+        sleep(0.05)
+    raise AssertionError("The hold never had to wait.")
+
+
+@pytest.mark.parametrize("action", ["place_hold", "release_hold"])
+@pytest.mark.parametrize("other", ["upload", "finalization"])
+def test_hold_waits_for_other_writes_without_deadlock(monkeypatch, world, action, other):
+    record = world.draft()
+    world.add(record)
+    if other == "finalization":
+        world.approve(world.submit(record))
+        for status in ProjectStatusRule.AssignmentStatus.values:
+            ProjectStatusRule.objects.create(
+                company=world.company,
+                assignment_status=status,
+                expected_fraction="0.5",
+                effective_from=world.today + DAY,
+            )
+        ProjectStatusRule.objects.update(effective_from=world.today - 30 * DAY)
+        period = FiscalPeriod.objects.create(
+            company=world.company,
+            name="FY",
+            start_date=world.today - 3 * DAY,
+            end_date=world.today,
+            state=FiscalPeriod.State.RECONCILIATION,
+            reconciliation_cutoff=timezone.now() + DAY,
+        )
+        FiscalPeriod.objects.filter(pk=period.pk).update(reconciliation_cutoff=timezone.now())
+    if action == "release_hold":
+        services.place_hold(record_id=record.pk, actor=world.hr.user, reason="Dispute")
+
+    locked = Event()
+    module, name = (
+        (services, "lock_wio_period")
+        if other == "upload"
+        else (finalization, "expire_pending_for_period")
+    )
+    original = getattr(module, name)
+
+    def pause_after_locking(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if not locked.is_set():
+            locked.set()
+            wait_for_blocked_connection()
+        return result
+
+    monkeypatch.setattr(module, name, pause_after_locking)
+
+    def hold():
+        assert locked.wait(20)
+        getattr(services, action)(record_id=record.pk, actor=world.hr.user, reason="Dispute")
+
+    def write():
+        if other == "upload":
+            return world.add(record)
+        return finalization.run_finalization(period.pk)
+
+    together(write, hold)
+    assert EvidenceHold.objects.exists() == (action == "place_hold")
+    if other == "upload":
+        assert EvidenceImage.objects.live().count() == 2
+    else:
+        period.refresh_from_db()
+        assert period.state == FiscalPeriod.State.FINAL
 
 
 def test_upload_racing_draft_deletion_leaves_no_file(monkeypatch, world):

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
@@ -21,6 +22,7 @@ from apps.evidence.models import EvidenceHold, EvidenceImage
 from apps.work_logs import approvals
 from apps.work_logs.models import FiscalPeriod, WorkInOfficeRecord
 from apps.work_logs.services import reverse_approved_record, save_record
+from config.settings.base import drop_query_string
 
 DAY = timedelta(days=1)
 State = WorkInOfficeRecord.ReviewState
@@ -370,7 +372,7 @@ def test_who_can_see_submitted_evidence(world):
         assert response["X-Content-Type-Options"] == "nosniff"
         assert response["Content-Type"] == "image/jpeg"
         assert image.storage_key.split("/")[1] not in str(response.headers)
-        assert b"".join(response.streaming_content).startswith(b"\xff\xd8")
+        assert response.content.startswith(b"\xff\xd8")
     views = AuditEvent.objects.filter(event_type="evidence.image_viewed").order_by("pk")
     assert [view.actor for view in views] == [world.manager.user, world.hr.user]
     assert set(views[0].metadata) == {"record_id", "actor_role", "actor_company_id"}
@@ -415,6 +417,86 @@ def test_unsubmitted_images_are_private_to_the_owner(world, settings):
         assert len(client.get(upload_url(record)).json()["results"]) == 1
     world.submit(rejected)
     assert world.client(world.manager).get(image_url(added)).status_code == 200
+
+
+def test_answering_not_in_office_never_shows_photos_to_others(world):
+    record = world.draft()
+    image = world.add(record)
+    world.submit(record, "not_in_office")
+    services.place_hold(record_id=record.pk, actor=world.hr.user, reason="Dispute")
+    hr = world.client(world.hr)
+    assert hr.get(image_url(image)).status_code == 404
+    assert hr.get(upload_url(record)).json()["results"] == []
+    listing = hr.get(reverse("admin:evidence_evidenceimage_changelist")).content.decode()
+    assert image_url(image) not in listing
+    assert world.client(world.employee).get(image_url(image)).status_code == 200
+
+
+def test_hr_submitting_a_draft_shows_its_photos(world, settings):
+    FiscalPeriod.objects.create(
+        company=world.company,
+        name="FY",
+        start_date=world.today - 10 * DAY,
+        end_date=world.today + 30 * DAY,
+        state=FiscalPeriod.State.ACTIVE,
+    )
+    record = world.draft()
+    image = world.add(record)
+    move_clock(settings, 5 * DAY)
+    save_record(
+        employee=world.employee,
+        work_date=record.work_date,
+        location_choice="in_office",
+        version=record.version,
+        expected_record_id=record.pk,
+        actor=world.hr.user,
+        override_reason="Late",
+    )
+    for member in (world.manager, world.hr):
+        assert world.client(member).get(image_url(image)).status_code == 200
+
+
+def test_view_is_not_audited_when_reading_fails_after_opening(world, monkeypatch):
+    # S3 answers the open with metadata only and downloads on the first read.
+    record = world.draft()
+    image = world.add(record)
+    world.submit(record)
+
+    class Lazy(ContentFile):
+        def read(self, *args):
+            raise OSError("gone")
+
+    monkeypatch.setattr(
+        "django.core.files.storage.FileSystemStorage._open", lambda *args: Lazy(b"")
+    )
+    assert world.client(world.manager).get(image_url(image)).status_code == 503
+    assert not AuditEvent.objects.filter(event_type="evidence.image_viewed").exists()
+
+
+def test_crashed_uploads_do_not_fill_the_record(world):
+    record = world.draft()
+    for _ in range(3):
+        services._reserve(world.employee, record.pk)
+    for _ in range(3):
+        world.add(record)
+    with pytest.raises(ValidationError, match="at most 3"):
+        world.add(record)
+
+
+def test_sentry_filter_masks_file_names_everywhere():
+    key = f"evidence/{'0a' * 16}.jpg"
+    event = {
+        "request": {"query_string": "search=Nguyen", "url": "http://x/"},
+        "breadcrumbs": {"values": [{"data": {"url": f"https://s3/bucket/{key}"}}]},
+        "spans": [{"description": f"PUT /bucket/{key}", "op": "http.client"}],
+        "exception": {"values": ({"value": f"File does not exist: {key}"},)},
+        "level": 40,
+    }
+    cleaned = drop_query_string(event, None)
+    assert "0a0a" not in str(cleaned)
+    assert cleaned["request"] == {"url": "http://x/"}
+    assert cleaned["spans"][0]["description"] == "PUT /bucket/evidence/[file]"
+    assert cleaned["level"] == 40
 
 
 def test_missing_file_is_404_and_storage_failure_is_503_without_leaking(world, monkeypatch, caplog):
@@ -663,6 +745,9 @@ def test_hold_in_django_admin(world):
     listing = client.get(images_url).content.decode()
     assert image_url(image) in listing and image.storage_key not in listing
     assert client.get(image_url(image)).status_code == 200
+    change_page = client.get(reverse("admin:evidence_evidenceimage_change", args=[image.pk]))
+    assert change_page.status_code == 200
+    assert image.storage_key not in change_page.content.decode()
 
     list_url = reverse("admin:evidence_evidencehold_changelist")
     action = {"action": "release_selected", "_selected_action": hold.pk}

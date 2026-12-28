@@ -1,5 +1,5 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework import status
@@ -18,7 +18,7 @@ from apps.evidence.services import (
     EDITABLE_STATES,
     add_image,
     audit_view,
-    open_image,
+    read_image,
     remove_image,
     visible_images,
     visible_records,
@@ -133,7 +133,7 @@ class EvidenceImageView(APIView):
         membership = membership_for(request.user)
         image = get_object_or_404(visible_images(membership).select_related("record"), pk=pk)
         try:
-            file = open_image(image)
+            content = read_image(image)
             if image.record.employee_id != membership.pk:
                 audit_view(actor=request.user, membership=membership, image=image)
         except FileNotFoundError as error:
@@ -142,9 +142,8 @@ class EvidenceImageView(APIView):
             return safe_failure_response(
                 UNAVAILABLE, event_type="evidence_view_failed", error=error
             )
-        response = FileResponse(
-            file, content_type="image/jpeg", filename=f"evidence-{image.pk}.jpg"
-        )
+        response = HttpResponse(content, content_type="image/jpeg")
+        response["Content-Disposition"] = f'inline; filename="evidence-{image.pk}.jpg"'
         response["Cache-Control"] = "private, no-store"
         response["X-Content-Type-Options"] = "nosniff"
         return response

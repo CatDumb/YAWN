@@ -6,13 +6,13 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.db.models.functions import Coalesce
 
-from apps.accounts.models import CompanyMembership
+from apps.accounts.models import Company, CompanyMembership
 from apps.audit.models import AuditEvent
 from apps.common.images import MAX_UPLOAD_BYTES, sanitize_image
-from apps.evidence.models import UPLOAD_GRACE, EvidenceHold, EvidenceImage
+from apps.evidence.models import EvidenceHold, EvidenceImage
 from apps.work_logs.approvals import _locked_actor_scope
 from apps.work_logs.models import WorkInOfficeRecord
 from apps.work_logs.services import (
@@ -55,16 +55,16 @@ def visible_records(membership):
 
 
 def visible_images(membership):
-    return (
-        EvidenceImage.objects.live()
-        .filter(record__in=visible_records(membership))
-        # Others see an image only once its owner has submitted the claim with it.
-        .filter(Q(record__employee=membership) | Q(stored_at__lte=F("record__submitted_at")))
+    return EvidenceImage.objects.live().filter(
+        Q(record__employee=membership) | Q(pk__in=EvidenceImage.objects.reviewable()),
+        record__in=visible_records(membership),
     )
 
 
-def open_image(image):
-    return storages["private"].open(image.storage_key)
+def read_image(image):
+    # Read it whole: S3 opens lazily, and a view must not be audited before the photo arrived.
+    with storages["private"].open(image.storage_key) as file:
+        return file.read()
 
 
 def audit_view(*, actor, membership, image):
@@ -94,9 +94,14 @@ def _locked_editable_record(owner, record_id):
     return record
 
 
+def _check_room(record):
+    if EvidenceImage.objects.live().filter(record=record).count() >= MAX_IMAGES_PER_RECORD:
+        raise ValidationError("A record can have at most 3 images.", code="image_limit")
+
+
 @transaction.atomic
 def _reserve(owner, record_id):
-    """Count and claim a slot under the same locks. Failed attempts count towards the hour."""
+    """Count and record the attempt under the same locks. Failed ones count towards the hour."""
     record = _locked_editable_record(owner, record_id)
     now = current_time()
     if (
@@ -104,13 +109,7 @@ def _reserve(owner, record_id):
         >= MAX_UPLOADS_PER_HOUR
     ):
         raise ValidationError("Too many uploads. Try again in an hour.", code="rate_limited")
-    occupied = record.evidence_images.filter(
-        Q(stored_at__isnull=False) | Q(created_at__gt=now - UPLOAD_GRACE),
-        delete_requested_at__isnull=True,
-        deleted_at__isnull=True,
-    )
-    if occupied.count() >= MAX_IMAGES_PER_RECORD:
-        raise ValidationError("A record can have at most 3 images.", code="image_limit")
+    _check_room(record)
     return EvidenceImage.objects.create(
         record=record,
         owner=owner,
@@ -123,6 +122,8 @@ def _reserve(owner, record_id):
 def _mark_stored(*, owner, actor, image, byte_size, width, height):
     # The record may have been submitted or deleted while the file was being written.
     record = _locked_editable_record(owner, image.record_id)
+    # The deciding check: other uploads may have been published since this one started.
+    _check_room(record)
     updated = EvidenceImage.objects.filter(
         pk=image.pk, delete_requested_at__isnull=True, deleted_at__isnull=True
     ).update(stored_at=current_time(), byte_size=byte_size, width=width, height=height)
@@ -144,7 +145,7 @@ def add_image(*, owner, actor, record_id, upload):
         try:
             content, width, height = sanitize_image(upload)
         except ValidationError as error:
-            raise ValidationError(error.messages[0], code="invalid_image") from error
+            raise ValidationError(error.messages[0], code=error.code or "invalid_image") from error
         storages["private"].save(image.storage_key, ContentFile(content))
         _mark_stored(
             owner=owner,
@@ -248,6 +249,8 @@ def purge_expired():
 
 def _locked_record_for_hold(actor, record_id):
     identity = WorkInOfficeRecord.objects.select_related("employee").get(pk=record_id)
+    # Same lock order as every other write. lock_wio_period would refuse a final period.
+    Company.objects.select_for_update().get(pk=identity.employee.company_id)
     locked_hr_mutation_scope(
         actor=actor,
         company_id=identity.employee.company_id,

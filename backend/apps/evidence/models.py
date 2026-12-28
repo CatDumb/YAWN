@@ -27,6 +27,14 @@ class EvidenceImageQuerySet(models.QuerySet):
             record__isnull=False,
         )
 
+    def reviewable(self):
+        """Images that anyone but the owner may see: submitted, for a claim that still stands."""
+        return (
+            self.live()
+            .filter(stored_at__lte=F("record__submitted_at"))
+            .exclude(record__review_state=WorkInOfficeRecord.ReviewState.NOT_REQUIRED)
+        )
+
     def with_purge_after(self):
         """The only definition of the retention deadline.
 

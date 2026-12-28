@@ -2,7 +2,6 @@ from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
 from django.urls import reverse
 from django.utils.html import format_html
 
@@ -78,19 +77,14 @@ class EvidenceImageAdmin(AuditedAdmin):
 
     company_lookup = "record__employee__company"
     list_display = ("record", "stored_at", "purge_after", "image")
+    fields = list_display
     list_display_links = None
     list_select_related = ("record__employee__user", "record__employee__company")
     search_fields = ("record__employee__user__email",)
 
     def get_queryset(self, request):
-        # Unsubmitted images stay private to their owner here too.
-        return (
-            super()
-            .get_queryset(request)
-            .live()
-            .filter(stored_at__lte=F("record__submitted_at"))
-            .with_purge_after()
-        )
+        # What the API hides from HR stays hidden here too.
+        return super().get_queryset(request).reviewable().with_purge_after()
 
     def has_add_permission(self, request):
         return False

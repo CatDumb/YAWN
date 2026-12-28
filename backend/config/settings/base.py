@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import environ
@@ -212,6 +213,24 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": env("DJANGO_LOG_LEVEL", default="INFO")},
 }
 
+
+def without_file_keys(value):
+    """Mask private file names. S3 calls put them in breadcrumbs, spans and error messages."""
+    if isinstance(value, str):
+        return re.sub(r"[0-9a-f]{32}\.jpg", "[file]", value)
+    if isinstance(value, dict):
+        return {key: without_file_keys(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [without_file_keys(item) for item in value]
+    return value
+
+
+def drop_query_string(event, _hint):
+    """Query strings can carry the employee name a manager searched for."""
+    event.get("request", {}).pop("query_string", None)
+    return without_file_keys(event)
+
+
 SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     sentry_sdk.init(
@@ -221,6 +240,8 @@ if SENTRY_DSN:
         # Bodies and frame variables can carry OTP codes and notes.
         max_request_body_size="never",
         include_local_variables=False,
+        before_send=drop_query_string,
+        before_send_transaction=drop_query_string,
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
         environment=env("SENTRY_ENVIRONMENT", default="development"),
         release=env("DEPLOYMENT_VERSION", default=None),
