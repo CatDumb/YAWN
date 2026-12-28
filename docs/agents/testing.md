@@ -44,7 +44,8 @@ From `frontend/`: `npm run test:e2e`. First-time setup: `npx playwright install 
 - It starts Django on port 8100 and Next.js on port 3100. Both ports must be free, and it will not
   reuse a running server. If Windows has reserved 8100, set `E2E_BACKEND_PORT` to another port.
 - `tests/e2e/bootstrap.py` deletes and rebuilds `backend/.e2e`, then seeds one company, one employee,
-  one manager and one manager assignment. It creates no HR user, fiscal period or policy rule.
+  one manager and one manager assignment, plus one HR user, two employees and a base location for the
+  seating journey. It creates no fiscal period or policy rule.
 - Specs sign in by reading the code from `backend/.e2e/mail`.
 - It uses one worker, and specs share one database. Never run two at once in a checkout.
 - `WIO_FIXED_NOW` is fixed at 2026-07-29 12:00 UTC, so server-side windows such as the 10-second undo

@@ -1,12 +1,14 @@
 "use client";
 
 import {
+  Armchair,
   BadgeCheck,
   Building2,
   CalendarDays,
   ChartNoAxesCombined,
   LayoutDashboard,
   LogOut,
+  MapPinned,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -97,6 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: copy.shell.workInOffice,
     },
     { href: "/planner", icon: CalendarDays, label: copy.shell.planner },
+    { href: "/seats", icon: Armchair, label: copy.shell.seats },
     { href: "/reports", icon: ChartNoAxesCombined, label: copy.shell.reports },
   ];
 
@@ -406,6 +409,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         count: approvalCount,
                       }),
                     )
+                  : null}
+                {canAdmin
+                  ? renderNavigationItem({
+                      href: "/seat-setup",
+                      icon: MapPinned,
+                      label: copy.shell.seatSetup,
+                    })
                   : null}
                 {canAdmin
                   ? renderNavigationItem({

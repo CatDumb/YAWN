@@ -157,6 +157,21 @@ Past and excluded intentions count for nothing. Pending claims are not covered d
 Example: 10 eligible days at 0.60 expect 6.00. One approved day, two Firm days and one Flexible day
 cover 3 to 4 days and leave a gap of 2.00.
 
+## Seats
+
+- `SeatBooking` has two unique constraints: one seat per person per date, one person per seat per date.
+- Booking is open from today to 14 days ahead in company time, on days without `eligibility_reasons`.
+  Release is also allowed on days that became ineligible. Past bookings are read-only.
+- Lock order: company (HR edits only), user, membership, floor, booking. Every booking and edit locks the
+  floor, so a retirement and a booking cannot interleave.
+- A second choice for a date updates the same row. A lost race returns `409` with the current map.
+- Bookings of an inactive membership or user stay stored, but are hidden, not counted, and released when
+  someone else picks the seat.
+- Retiring a seat or floor releases bookings from today onward. The client sends the count it showed
+  (`expected_releases`); a different count returns `409`.
+- Colleagues get full names only, for today and later. Past days show only the caller's own seat.
+- Seats never read or change WIO records, planner data, credit or ratios.
+
 ## Audit events
 
 `AuditEvent` in `apps/audit/models.py` has `actor`, `event_type`, `target_type`, `target_id` and
@@ -191,6 +206,9 @@ Written by current code:
   the membership ID; it stops a second notice)
 - Baseline: `work_logs.transition_baseline_created`, `work_logs.transition_baseline_updated`,
   `work_logs.transition_baseline_corrected`
+- Seating: `seating.seat_booked`, `seating.booking_moved`, `seating.booking_released` (with `cause`),
+  `seating.floor_created`, `seating.floor_updated`, `seating.floor_retired`, `seating.floor_restored`, the same
+  four for `seating.seat_*`, `seating.floor_plan_saved`, `seating.floor_plan_removed`
 - Admin forms: `work_logs.admin_saved`, `work_logs.admin_deleted`
 
 Legacy or migration only: `work_logs.self_approval_undone`,

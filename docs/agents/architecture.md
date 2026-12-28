@@ -15,8 +15,9 @@
 | `apps.accounts` | `User` (email login, no username), `Company`, `CompanyMembership`, `ManagerAssignment`, `AccessRequest`, `EmailOTPChallenge`, `UserPreference`, auth endpoints. |
 | `apps.work_logs` | WIO records, approvals, fiscal periods, policy rules, ratio, reports, planner, dashboard, profile. |
 | `apps.audit` | `AuditEvent` only. No views and no admin registration. |
+| `apps.seating` | `Floor`, `Seat`, `SeatBooking`, floor plan images, the seat map and the HR editor API. |
 
-`work_logs` imports `accounts` and `audit`. `accounts` refers to `work_logs.BaseLocation` by string.
+`seating` imports `work_logs`, `accounts` and `audit`. `work_logs` imports `accounts` and `audit`. `accounts` refers to `work_logs.BaseLocation` by string.
 Keep that direction to avoid import cycles.
 
 Modules in `apps/work_logs`:
@@ -72,6 +73,8 @@ Modules in `apps/work_logs`:
 | Own WIO, planner, reports, profile | yes | yes | yes |
 | See and decide claims whose owner snapshot is their membership | no | yes | no |
 | Ownership queue, assign or reassign pending claims | no | no | yes |
+| Book, move and release own seat; see who holds a seat | yes | yes | yes |
+| Edit floors, plan images and seats | no | no | yes |
 | Django Admin for policy, periods, overrides | no | no | yes, also needs `is_staff` |
 
 Django Admin uses its own checks: `AuditedAdmin` in `apps/work_logs/admin.py` and
@@ -92,8 +95,8 @@ the membership ID.
 
 ## Scheduled work
 
-The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions` and `run_fiscal_jobs` once a
-day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
+The Compose `cleanup` service runs `purge_expired_otps`, `clearsessions`, `run_fiscal_jobs` and
+`purge_orphan_floor_plans` once a day. They are independent: one failure does not stop the others. `run_fiscal_jobs` advances periods,
 sends each person the Planner purge notice once, and finalizes periods past their cutoff. It never
 finalizes a reopened period, or one it did not see during the 14 days before the cutoff. `advance_fiscal_periods`, `finalize_fiscal_period` and `notify_planner_purge` remain for
 manual use.
@@ -104,14 +107,14 @@ language, or English and Vietnamese together when the person has not saved a pre
 ## Not built yet
 
 State at commit `54eb3ef`. Phase 4 to 6 work has started since, so check the code first. There was no
-endorsement, evidence, floor plan or seat code in `backend/apps`, `backend/config` or `frontend/src`.
+endorsement or evidence code in `backend/apps`, `backend/config` or `frontend/src`.
 
 - Phase 4: no queue filters, no bulk actions, no manager-assignment API or frontend. `GET
   /api/v1/approvals/<id>/` returns the employee's note, but the approvals page never calls it, so a
   manager sees only "Note available".
 - Phase 5: no endorsement model, and no endpoint that lists colleagues. `ApprovalAssigneeView` lists
   managers for HR only.
-- Phase 6: no evidence or seat models. The groundwork was being added, uncommitted, when this was
+- Phase 6: seats are built (`apps/seating`). No evidence models. The groundwork was being added, uncommitted, when this was
   written: `apps/common/images.py` (`sanitize_image`), Pillow, `django-storages`, and a `private` entry
   in `STORAGES` (a local folder, or S3 when `WIO_PRIVATE_S3_BUCKET` is set). Use
   `storages["private"]`, never the `default` storage. Containers run as non-root and their file system
