@@ -24,7 +24,7 @@ limit even when all tests pass.
 From `frontend/`:
 
 ```sh
-npm test                                   # run: 18 files, 70 tests, about 4 seconds
+npm test                                   # about 30 files and 220 tests
 npx vitest run src/lib/errors.test.ts      # one file
 npm run i18n:check
 npm run lint
@@ -55,8 +55,8 @@ From `frontend/`: `npm run test:e2e`. First-time setup: `npx playwright install 
 
 ## Backend fixtures
 
-- `tests/conftest.py` has automatic fixtures. `isolate_private_storage` (new, uncommitted at the time of
-  writing) sends private files to `tmp_path`. `freeze_business_date` fixes `timezone.now` at
+- `tests/conftest.py` has automatic fixtures. `isolate_private_storage`
+  sends private files to `tmp_path`. `freeze_business_date` fixes `timezone.now` at
   2026-07-23 17:30 UTC, which is 00:30 on Friday 2026-07-24 in the company time zone.
   `use_plain_staticfiles_storage` replaces the static files setup.
 - Time does not move during a test. To test a deadline, change the stored timestamp, as in
@@ -92,7 +92,7 @@ COVERAGE_FILE="$out/.coverage" uv run coverage combine "$out"
 COVERAGE_FILE="$out/.coverage" uv run coverage report --fail-under=70
 ```
 
-An equivalent split was run: 72, 77 and 78 tests passed in about 7 seconds, combined coverage 85%. New test
+New test
 files fall into the `rest` group without changes.
 
 Vitest already runs files in parallel. Backend, frontend unit and static checks can run at the same
@@ -102,7 +102,7 @@ time.
 
 Local tests use SQLite. CI sets `DJANGO_SETTINGS_MODULE=config.settings.development` and
 `DATABASE_URL`, and the environment variable wins over `pyproject.toml`, so CI tests run on PostgreSQL.
-The suite was run on PostgreSQL 17 too: 227 passed in about 22 seconds.
+The suite passes on PostgreSQL 16 too, including the concurrency tests that SQLite skips.
 
 To repeat it, give the test settings a server where the user may create databases:
 

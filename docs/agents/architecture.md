@@ -41,7 +41,7 @@ Modules in `apps/work_logs`:
 
 1. A page calls `apiFetch("/api/v1/...")` in `frontend/src/lib/api.ts`. The base URL is
    `NEXT_PUBLIC_API_URL`, read at build time, default `http://localhost:8000`.
-2. `config/urls.py` sends `/api/` to `config/api_urls.py`, which mounts both apps under `/api/v1/`.
+2. `config/urls.py` sends `/api/` to `config/api_urls.py`, which mounts every app under `/api/v1/`.
    `/health/`, `/ready/` and `/admin/` are outside `/api/`.
 3. `RequestLogMiddleware` in `config/middleware.py` adds `X-Request-ID` and logs one JSON line.
 4. DRF checks session, then permissions. The view resolves one membership, validates with a

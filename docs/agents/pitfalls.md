@@ -20,7 +20,7 @@ None known. Add new ones here.
   `RequestIdFilter` drops it; a new log handler needs that filter too.
 - **`ManagerAssignment.save()` and `delete()` lock the company first.** Lock nothing else before it.
 - **There are several clocks.** `current_time()` respects `WIO_FIXED_NOW`. Finalization, lifecycle, model
-  validation and `report_for` call `timezone.now()` or `timezone.localdate()` directly. Under the
+  validation call `timezone.now()` or `timezone.localdate()` directly. Under the
   end-to-end settings they disagree.
 - **`company_today()` without a company uses `settings.TIME_ZONE`.** Pass the company.
 - **Employees see all audit metadata for their record.** Do not put storage keys, file URLs, another

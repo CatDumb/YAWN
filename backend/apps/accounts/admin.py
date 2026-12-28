@@ -141,7 +141,9 @@ class YawnUserAdmin(UserAdmin):
     @transaction.atomic
     def disable_selected_users(self, request, queryset):
         user_ids = list(queryset.filter(is_active=True).values_list("pk", flat=True))
-        users = User.objects.select_for_update().filter(pk__in=user_ids, is_active=True)
+        users = (
+            User.objects.select_for_update().filter(pk__in=user_ids, is_active=True).order_by("pk")
+        )
         for user in users:
             user.is_active = False
             user.save(update_fields=["is_active"])
@@ -156,7 +158,9 @@ class YawnUserAdmin(UserAdmin):
     @transaction.atomic
     def enable_selected_users(self, request, queryset):
         user_ids = list(queryset.filter(is_active=False).values_list("pk", flat=True))
-        users = User.objects.select_for_update().filter(pk__in=user_ids, is_active=False)
+        users = (
+            User.objects.select_for_update().filter(pk__in=user_ids, is_active=False).order_by("pk")
+        )
         for user in users:
             user.is_active = True
             user.save(update_fields=["is_active"])

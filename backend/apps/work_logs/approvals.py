@@ -208,7 +208,7 @@ def _locked_scoped_record(*, manager, record_id):
         role=CompanyMembership.Role.MANAGER,
         label="manager",
     )
-    record = _owned_claims(manager).select_for_update().filter(pk=record_id).first()
+    record = _owned_claims(manager).select_for_update(of=("self",)).filter(pk=record_id).first()
     if record is None:
         raise ValidationError("Claim is unavailable or outside your assignment scope.")
     if record.review_state != WorkInOfficeRecord.ReviewState.PENDING:
@@ -371,7 +371,7 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
         label="HR/admin",
     )
     record = (
-        WorkInOfficeRecord.objects.select_for_update()
+        WorkInOfficeRecord.objects.select_for_update(of=("self",))
         .filter(
             pk=record_id,
             employee__company=hr.company,
@@ -442,8 +442,9 @@ def assign_pending_record(*, hr, record_id, manager_id, version, reason):
 @transaction.atomic
 def expire_pending_for_period(period):
     period = FiscalPeriod.objects.select_for_update().get(pk=period.pk)
+    # Without `of`, PostgreSQL also locks the joined memberships, in an order that can deadlock.
     records = list(
-        WorkInOfficeRecord.objects.select_for_update().filter(
+        WorkInOfficeRecord.objects.select_for_update(of=("self",)).filter(
             employee__company=period.company,
             work_date__range=(period.start_date, period.end_date),
             review_state__in=[

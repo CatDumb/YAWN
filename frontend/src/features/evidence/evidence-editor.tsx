@@ -216,7 +216,9 @@ export function EvidenceEditor({
             <p className="text-sm">
               {formatMessage(copy.limitReached, { count: MAX_IMAGES })}
             </p>
-          ) : null}
+          ) : (
+            <p className="text-sm">{copy.notEditable}</p>
+          )}
         </>
       ) : error ? null : (
         <p role="status">{copy.loading}</p>

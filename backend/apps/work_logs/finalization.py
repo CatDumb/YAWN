@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.models import Company
+from apps.accounts.models import Company, User
 from apps.audit.models import AuditEvent
 from apps.work_logs.approvals import expire_pending_for_period
 from apps.work_logs.models import FiscalFinalizationStep, FiscalPeriod
@@ -39,6 +39,9 @@ def run_finalization(period_id: int, *, automatic=False, actor=None, reason=None
         return period  # Reopened while the job waited for the lock: only a person closes it.
     if timezone.now() < period.reconciliation_cutoff:
         raise ValidationError("Fiscal period cutoff has not passed.")
+    if actor is not None:
+        # The audit rows need this user at commit; lock early to keep the usual lock order.
+        User.objects.select_for_update().get(pk=actor.pk)
     steps = (
         (
             "expire_unresolved_claims",

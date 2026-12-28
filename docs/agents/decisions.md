@@ -85,6 +85,8 @@ See [../hand-test.md](../hand-test.md).
 - If a visitor picks a language, leaves, and someone else without a saved preference signs in on that
   browser, that person takes over the choice.
 - Focus is lost after "Next" or "Previous" on the approvals list.
+- A record changed from Not in office back to In office offers no photo step; photos can be changed only on
+  a draft or a rejected record.
 - If leave or a holiday is added after a seat was booked, the booking stays until it is released.
 - Search has no rate limit, so a colleague could collect names slowly.
 - Not tested by anyone: a real S3 provider, a real camera or phone, Safari, Firefox, a screen reader,

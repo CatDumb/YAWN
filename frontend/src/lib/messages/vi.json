@@ -924,6 +924,7 @@
     "limitReached": "Bản ghi này đã có {count} ảnh, là số lượng tối đa.",
     "rateLimited": "Bạn đã tải lên quá nhiều ảnh. Hãy thử lại sau một giờ.",
     "locked": "Không thể thay đổi ảnh của bản ghi này nữa.",
+    "notEditable": "Chỉ có thể thêm hoặc xóa ảnh khi bản ghi là bản nháp hoặc bị từ chối.",
     "held": "Nhân sự đang giữ các ảnh này vì lý do pháp lý nên không thể xóa.",
     "recordChanged": "Bản ghi này đã thay đổi. Hãy tải lại trang và thử lại.",
     "retry": "Thử lại",

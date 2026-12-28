@@ -176,6 +176,9 @@ describe("EvidenceEditor", () => {
     expect(Boolean(screen.queryAllByText("Remove").length)).toBe(
       page.can_edit && !page.held,
     );
+    expect(
+      Boolean(screen.queryByText(/only on a draft or a rejected record/)),
+    ).toBe(!page.can_edit);
   });
 });
 

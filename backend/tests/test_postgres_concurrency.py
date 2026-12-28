@@ -6,7 +6,7 @@ from datetime import timedelta
 from threading import Barrier, Event, local
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
@@ -285,3 +285,30 @@ def test_two_companies_advance_at_once_without_deadlock(monkeypatch, db):
 
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(advance, companies)) == [0, 0]
+
+
+def test_expiring_claims_never_waits_for_membership_rows(pair):
+    # Bulk admin actions lock memberships in another order, so waiting here could deadlock.
+    employee, _ = pair
+    today = timezone.localdate()
+    period = FiscalPeriod.objects.create(
+        company=employee.company, name="FY", start_date=today, end_date=today, state="active"
+    )
+    record = WorkInOfficeRecord.objects.create(
+        employee=employee, work_date=today, location_choice="in_office", review_state="pending"
+    )
+
+    def expire():
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '2s'")
+                return approvals.expire_pending_for_period(period)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(1) as pool, transaction.atomic():
+        CompanyMembership.objects.select_for_update().get(pk=employee.pk)
+        assert pool.submit(expire).result(timeout=20) == 1
+
+    record.refresh_from_db()
+    assert record.review_state == "expired_pending"
